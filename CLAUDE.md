@@ -8,9 +8,10 @@
 
 ## Publier une version
 
-1. Incrémenter `VERSION` dans `sw.js` (ex. `wird-v8`) **et** `APP_VERSION` dans `js/app.js` — sans cela l'app installée ne voit pas la mise à jour.
+1. Incrémenter `VERSION` dans `sw.js` (ex. `wird-v9`) **et** `APP_VERSION` dans `js/app.js` — sans cela l'app installée ne voit pas la mise à jour.
 2. Committer et pousser sur `main`.
-3. Vérifier que GitHub Pages a bien construit **ce** commit : le run « pages build and deployment » doit avoir pour `head_sha` le commit poussé. Un build déclenché juste après le push peut construire le commit précédent ; dans ce cas, relancer le run.
+3. Le réglage de GitHub Pages pointe encore sur l'ancienne branche (choix assumé pour le moment) : l'aligner sur `main`, c'est ce push qui met le site à jour. `git push origin main:refs/heads/claude/wonderful-rubin-uytgni`, jamais `--force`. Étape à supprimer le jour où Pages publiera `main`.
+4. Vérifier que GitHub Pages a bien construit **ce** commit : le run « pages build and deployment » doit avoir pour `head_sha` le commit poussé. Un build déclenché juste après le push peut construire le commit précédent ; dans ce cas, relancer le run.
 
 ## Projet
 
@@ -18,7 +19,8 @@
 - Interface bilingue arabe (RTL) / français (LTR) : tout libellé ajouté l'est dans `STR.ar` **et** `STR.fr` de `js/app.js`.
 - Deux thèmes (`night`, `cream`) : toute couleur passe par les variables CSS de `css/app.css`.
 - Interface légère et aérée : aplats uniquement (ni flou, ni ombre, ni motif, ni dégradé décoratif, ni animation en boucle), une action principale par écran, rien derrière ni par-dessus le texte coranique.
-- Mettre l'affichage à jour en place (`patchHome`, `renderDock`, `setText`…) plutôt que de recréer un écran : sinon flash blanc, position et focus perdus.
-- Navigation : 5 onglets, plus deux vues plein écran sans barre d'onglets (`state.view` : `reader`, `session`). Le bouton thème reste à gauche et la langue à droite, dans les deux langues.
+- Navigation : 3 onglets (`#root` : accueil, sourates, réglages) et, par-dessus, la sourate ouverte (`#layer`) avec ses deux modes Lire / Réciter (`state.view` : `reader`, `session`). L'onglet reste vivant et `inert` dessous ; la sourate glisse et suit le doigt (`showText`, `closeText`). Le bouton thème reste à gauche et la langue à droite, dans les deux langues.
+- Mettre l'affichage à jour en place (`patchHome`, `paintPast`, `renderDock`, `setText`…) plutôt que de recréer un écran : sinon flash blanc, position et focus perdus.
+- Hauteur de l'app installée sur iPhone : `min(100lvh, 100dvh + env(safe-area-inset-top))`, posée aussi sur `html` et `body`. Ne jamais revenir à `100dvh` seul (bande vide sous la barre du bas) ni la recaler sur `innerHeight`. Chromium ne reproduit pas ce défaut d'iOS : le contrôle final se fait sur un vrai iPhone.
 - Le texte coranique (`data/quran.json`, Tanzil Uthmani) ne doit jamais être modifié.
 - Tester avec Playwright (Chromium est préinstallé, `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers`) sur un viewport iPhone, dans les deux langues et les deux thèmes.

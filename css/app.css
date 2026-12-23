@@ -42,6 +42,16 @@
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --accent: #C9A45C;
+  --app-h: 100vh;
+}
+@supports (height: 100dvh) {
+  :root { --app-h: 100dvh; }
+  /* Ouverte depuis l'écran d'accueil d'un iPhone (data-app, posé dans index.html), l'app reçoit une fenêtre
+     trop courte de la hauteur de la barre d'état : 100dvh = 873 px sur un écran de 932. C'était le vide sous
+     les onglets. On ajoute donc l'encoche, sans dépasser l'écran (100lvh). Et quand iOS pose au contraire
+     l'app sous une barre d'état opaque, l'encoche vaut 0 : la somme reste juste, alors que 100vh seul
+     pousserait les onglets hors de l'écran. */
+  :root[data-app] { --app-h: min(100lvh, calc(100dvh + env(safe-area-inset-top, 0px))); }
 }
 
 /* ── Thèmes (posés sur <html> avant le premier affichage) ── */
@@ -93,6 +103,8 @@
 
 /* ── Socle ─────────────────────────────────────────────── */
 html, body { margin: 0; height: 100%; }
+/* la page elle-même, pas seulement l'app : iOS ne dessine rien au-delà de sa hauteur */
+:root[data-app], :root[data-app] body { height: var(--app-h); overflow: hidden; }
 html { background: var(--bg); overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* pas de zoom de page (pincer ou double-tap) : seul le texte coranique grandit, géré par l'app */
 body { touch-action: pan-x pan-y; -webkit-tap-highlight-color: transparent; }
@@ -112,17 +124,20 @@ button:active, .srow-main:active { opacity: 0.55; }
 /* champ d'import : invisible mais présent, Safari n'ouvre pas toujours le sélecteur d'un champ absent */
 .file { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
-/* trois étages en flux normal : barre du haut, contenu défilant, pied.
-   Rien ne se superpose au texte, donc ni voile ni flou à calculer. */
 .app {
   position: relative;
-  display: flex; flex-direction: column;
-  height: 100vh; height: 100dvh;
+  height: var(--app-h);
   max-width: 520px; margin: 0 auto;
   overflow: hidden;
   background: var(--bg); color: var(--text);
   font: 400 16px/1.5 var(--f-ui);
 }
+/* Deux plans de même forme : l'onglet et, par-dessus, la sourate ouverte. Chacun est une pile
+   barre du haut, contenu défilant, pied : rien ne se superpose au texte. */
+.root, .layer { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+/* le filet marque le bord de la sourate pendant qu'elle glisse ; en place, il est hors de l'écran */
+.layer { z-index: 1; outline: 1px solid var(--line); }
+.layer, .layer .body { touch-action: pan-y; }
 .body {
   flex: 1; min-height: 0;
   overflow-x: hidden; overflow-y: auto;
@@ -132,7 +147,7 @@ button:active, .srow-main:active { opacity: 0.55; }
 }
 .body::-webkit-scrollbar { display: none; }
 /* l'interface ne se sélectionne pas au doigt ; le texte coranique révélé, si */
-.topbar, .panel, .foot, .home, .srow, .filters, .set-row, .toast, .masked { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.topbar, .panel, .tabbar, .dock, .home, .past, .srow, .filters, .set-row, .toast, .masked { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
 /* ── Barre du haut ─────────────────────────────────────── */
 .topbar {
@@ -143,10 +158,10 @@ button:active, .srow-main:active { opacity: 0.55; }
 }
 .topbar.scrolled { border-bottom-color: var(--line); }
 /* onglets : thème toujours à gauche, langue toujours à droite, quelle que soit la langue */
-.topbar.root { direction: ltr; justify-content: space-between; }
+.root .topbar { direction: ltr; justify-content: space-between; }
 /* thème jour : l'heure et la batterie d'iOS restent blanches, il leur faut un fond foncé */
 :root[data-theme='cream'] .app::before {
-  content: ''; position: absolute; z-index: 5; top: 0; left: 0; right: 0;
+  content: ''; position: absolute; z-index: 2; top: 0; left: 0; right: 0;
   height: var(--safe-t); background: #86714F; pointer-events: none;
 }
 .tb {
@@ -156,15 +171,14 @@ button:active, .srow-main:active { opacity: 0.55; }
 }
 .tb[aria-expanded='true'] { color: var(--gold); }
 .brand { font-family: var(--f-title); font-size: 21px; color: var(--gold); line-height: 1.6; }
-.tb-title {
-  flex: 1; min-width: 0; padding: 0 4px;
-  font-size: 16px; font-weight: 500;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  opacity: 0;
-}
-.tb-title.show { opacity: 1; }
+/* sourate : lire ou réciter, à côté du retour ; le chrono et l'affichage à l'autre bout */
+.topbar .seg { margin-inline-end: auto; }
+.topbar .seg-btn { min-height: 32px; }
+.topbar .seg-btn::after { inset: -6px 0; }
+.aa { font-size: 20px; line-height: 1; }
+.aa small { font-size: 14px; }
 .run-slot { display: contents; }
-/* chrono en cours, visible partout hors de l'accueil ; un tap l'arrête */
+/* chrono en cours, visible partout hors de l'accueil (où il est au centre) ; un tap l'arrête */
 .pill {
   display: flex; align-items: center; gap: 8px;
   height: 44px; padding: 0 10px;
@@ -174,21 +188,21 @@ button:active, .srow-main:active { opacity: 0.55; }
 .clk { direction: ltr; display: inline-flex; }
 .clk .s { width: 0.6em; text-align: center; }
 
-/* ── Pied : onglets ou actions de révision ─────────────── */
-.foot { flex: none; }
+/* ── Pied : onglets, ou boutons de la récitation ───────── */
+/* les libellés descendent jusqu'au trait d'accueil d'iOS, sans vide dessous */
 .tabbar {
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  flex: none;
+  display: grid; grid-template-columns: repeat(3, 1fr);
   border-top: 1px solid var(--line);
-  /* les libellés descendent jusqu'au-dessus de la barre d'accueil iOS, sans vide dessous */
-  padding: 2px 8px max(2px, calc(var(--safe-b) - 12px));
+  padding: 0 var(--side) max(4px, calc(var(--safe-b) - 16px));
 }
 .tab {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  height: 50px; color: var(--muted); font-size: 11px; line-height: 1.4;
+  height: 48px; color: var(--muted); font-size: 11px; line-height: 1.4;
 }
 .tab.on { color: var(--gold); font-weight: 500; }
 
-.dock { padding: 0 var(--side) max(6px, calc(var(--safe-b) - 10px)); }
+.dock { flex: none; padding: 0 var(--side) max(4px, calc(var(--safe-b) - 22px)); }
 .prog { height: 2px; margin: 0 calc(-1 * var(--side)) 14px; background: var(--line); }
 .prog i { display: block; height: 100%; background: var(--stroke); }
 .prog.done i { background: var(--ok); }
@@ -207,7 +221,7 @@ button:active, .srow-main:active { opacity: 0.55; }
   font-size: 16px; font-weight: 500;
 }
 .btn.quiet { background: var(--fill); color: var(--text); }
-.link { min-height: 44px; min-width: 44px; color: var(--gold); font-size: 15px; font-weight: 500; }
+.link { flex: none; min-height: 44px; min-width: 44px; color: var(--gold); font-size: 15px; font-weight: 500; }
 .link.danger { color: var(--danger); }
 .chev { flex: none; color: var(--faint); }
 html[dir='rtl'] .chev { transform: scaleX(-1); }
@@ -248,6 +262,8 @@ html[dir='rtl'] .tb .chev { transform: none; }
 
 /* ── Accueil ───────────────────────────────────────────── */
 .home { min-height: 100%; display: flex; flex-direction: column; }
+/* la progression affleure en bas de l'écran : on sait qu'il y a une suite */
+.home:has(+ .past:not(:empty)) { min-height: calc(100% - 66px); }
 .home-date { text-align: center; font-size: 14px; color: var(--muted); }
 .home-run { margin: auto; padding: 20px 0 28px; display: flex; flex-direction: column; align-items: center; gap: 26px; }
 .ring { --ring: clamp(168px, 29vh, 244px); position: relative; width: var(--ring); height: var(--ring); }
@@ -276,11 +292,34 @@ html[dir='rtl'] .tb .chev { transform: none; }
 }
 .row-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .row-main { font-size: 16px; font-weight: 500; }
-.home-streak { border-top: 1px solid var(--line); padding-top: 16px; text-align: center; font-size: 14px; color: var(--muted); }
-.home-streak:empty { display: none; }
+
+/* ── Progression ───────────────────────────────────────── */
+.past { padding-top: 18px; border-top: 1px solid var(--line); }
+.past:empty { display: none; }
+.figs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.fig { display: flex; flex-direction: column; }
+.fig b { font-size: 30px; font-weight: 300; line-height: 1.35; }
+.fig b small { font-size: 16px; font-weight: 400; margin-inline-start: 2px; }
+.fig .cap { line-height: 1.45; }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 30px; }
+.sec-head h2 { font-size: 16px; font-weight: 500; }
+.chart-val { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.chart { position: relative; margin-top: 18px; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.bar { display: flex; flex-direction: column; align-items: center; font-size: 13px; color: var(--muted); }
+.bar-plot { width: 100%; height: 92px; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--line); }
+.bar-plot i { width: 16px; border-radius: 4px 4px 0 0; background: var(--stroke); }
+.chart:has([aria-pressed='true']) .bar:not([aria-pressed='true']) i { opacity: 0.45; }
+.bar-lbl { padding: 7px 0 9px; white-space: nowrap; }
+.bar.now .bar-lbl, .bar[aria-pressed='true'] .bar-lbl { color: var(--text); font-weight: 500; }
+.chart-goal { position: absolute; left: 0; right: 0; height: 0; border-top: 1.5px dashed var(--faint); pointer-events: none; }
+.chart-key::before { content: ''; display: inline-block; width: 18px; margin-inline-end: 8px; vertical-align: 0.3em; border-top: 1.5px dashed var(--faint); }
+.chart-key.off { visibility: hidden; }
 
 /* ── Liste des sourates ────────────────────────────────── */
 .scr-head { margin-bottom: 18px; }
+.meter { height: 4px; margin-top: 10px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; min-width: 4px; background: var(--stroke); }
 .search-wrap { position: relative; }
 .search-wrap .field { padding-inline-end: 46px; }
 .search-clear { position: absolute; inset-inline-end: 1px; top: 1px; width: 44px; height: 44px; font-size: 22px; line-height: 1; color: var(--muted); }
@@ -318,7 +357,7 @@ html[lang='ar'] .srow-name { font-size: 18px; }
 
 .empty { padding: 48px 12px; text-align: center; font-size: 15px; line-height: 1.8; color: var(--muted); }
 
-/* ── Texte coranique : lecteur et révision ─────────────── */
+/* ── Texte coranique : lire et réciter ─────────────────── */
 .sh { text-align: center; padding: 0 0 6px; }
 .sh-name { font-family: var(--f-quran); font-size: 36px; line-height: 1.6; outline: none; }
 .sh-sub { font-size: 14px; color: var(--muted); }
@@ -333,8 +372,8 @@ html[lang='ar'] .srow-name { font-size: 18px; }
 }
 /* grandes tailles : trop peu de mots par ligne pour justifier sans trous */
 .qs-big .reader-text { text-align: start; }
-.focus-view .body { padding-bottom: calc(40px + var(--safe-b)); }
-.focus-view:not(.no-foot) .body { padding-bottom: 32px; }
+.layer[data-mode='reader'] .body { padding-bottom: calc(40px + var(--safe-b)); }
+.layer[data-mode='session'] .body { padding-bottom: 32px; }
 .verse-seg { border-radius: 8px; outline-offset: -2px; }
 .verse-seg.bookmarked { background: var(--mark); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .verse-seg.flash { animation: seg-flash 1.4s ease-out; }
@@ -353,47 +392,10 @@ html[lang='ar'] .srow-name { font-size: 18px; }
 .reader-end { margin-top: 36px; padding-top: 24px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; }
 .reader-end .seg { margin-bottom: 14px; }
 
-/* options d'affichage : la même place sous la barre dans le lecteur et la révision */
+/* affichage du texte (bouton Aa) */
 .panel { flex: none; padding: 0 var(--side) 10px; border-bottom: 1px solid var(--line); }
 .panel .set-row { min-height: 54px; }
 .field.num { flex: none; width: 92px; height: 44px; text-align: center; }
-
-/* ── Révision ──────────────────────────────────────────── */
-.stage { min-height: 100%; display: flex; flex-direction: column; }
-.stage-mid { margin: auto; padding: 12px 0 72px; display: flex; flex-direction: column; align-items: center; text-align: center; }
-.stage-lead { max-width: 300px; margin-bottom: 30px; font-size: 16px; line-height: 1.75; color: var(--muted); }
-.stage-name { font-family: var(--f-quran); font-size: 40px; line-height: 1.6; }
-.stage-mid .cap { margin-top: 16px; }
-.stage-mid .link { margin-top: 10px; }
-
-/* ── Statistiques ──────────────────────────────────────── */
-.figs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.fig { display: flex; flex-direction: column; }
-.fig b { font-size: 30px; font-weight: 300; line-height: 1.35; }
-.fig b small { font-size: 16px; font-weight: 400; margin-inline-start: 2px; }
-.fig .cap { line-height: 1.45; }
-.sec { margin-top: 44px; }
-.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
-.sec-head h2 { font-size: 16px; font-weight: 500; }
-.sec-head .val { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: end; }
-.meter { height: 6px; margin: 12px 0 10px; border-radius: 3px; background: var(--line); overflow: hidden; }
-.meter i { display: block; height: 100%; min-width: 3px; background: var(--stroke); }
-
-.week { position: relative; margin-top: 18px; display: grid; grid-template-columns: repeat(7, 1fr); }
-.wday { display: flex; flex-direction: column; align-items: center; font-size: 13px; color: var(--muted); }
-.wday-plot { width: 100%; height: 92px; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--line); }
-.wday-plot i { width: 16px; border-radius: 4px 4px 0 0; background: var(--stroke); }
-.week:has([aria-pressed='true']) .wday:not([aria-pressed='true']) i { opacity: 0.45; }
-.wday-lbl { padding: 7px 0 9px; }
-.wday.today .wday-lbl, .wday[aria-pressed='true'] .wday-lbl { color: var(--text); font-weight: 500; }
-.wgoal { position: absolute; left: 0; right: 0; height: 0; border-top: 1.5px dashed var(--faint); pointer-events: none; }
-.wgoal-key::before { content: ''; display: inline-block; width: 18px; margin-inline-end: 8px; vertical-align: 0.3em; border-top: 1.5px dashed var(--faint); }
-
-.hist { margin-top: 6px; }
-.hist-row { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; font-size: 15px; border-bottom: 1px solid var(--line); }
-.hist-row:last-child { border-bottom: 0; }
-.hist-row span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.hist-row span:first-child { color: var(--muted); }
 
 /* ── Réglages ──────────────────────────────────────────── */
 .set-sec { margin-top: 34px; }
@@ -408,8 +410,6 @@ html[lang='ar'] .srow-name { font-size: 18px; }
 .set-note { font-size: 13px; line-height: 1.55; color: var(--muted); }
 .set-note.warn { color: var(--danger); font-weight: 500; }
 .set-value { font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.qs-preview { text-align: center; line-height: 2; padding-bottom: 8px; overflow: hidden; }
-.qs-preview + .set-row { border-top: 1px solid var(--line); }
 .upd-status { font-size: 13px; color: var(--muted); padding-bottom: 12px; }
 .upd-status:empty { display: none; }
 .attribution { margin-top: 36px; text-align: center; font-size: 12px; line-height: 1.8; color: var(--muted); }
@@ -422,20 +422,22 @@ html[lang='ar'] .srow-name { font-size: 18px; }
 .tj-ql { color: var(--tj-ql); }
 .tj-sl { color: var(--tj-sl); }
 i[class^='tj-'] { font-style: normal; }
-.tj-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 4px 0 8px; }
+.tj-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 4px 0 12px; }
 .tj-key { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .tj-dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
 
 /* ── Message ponctuel ──────────────────────────────────── */
-.toast-slot { position: relative; flex: none; height: 0; }
+/* une bande opaque posée sur le pied, ou sur le bord de l'écran s'il n'y en a pas : aucune ligne
+   de texte ne dépasse dessous. L'emplacement ne prend pas de place : rien ne bouge quand elle arrive. */
+.toast-slot { flex: none; position: relative; height: 0; }
 .toast {
-  position: absolute; z-index: 10; bottom: 12px; left: 16px; right: 16px;
+  position: absolute; bottom: 0; left: 0; right: 0;
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px;
-  padding: 6px 16px; min-height: 52px; box-sizing: border-box;
-  border-radius: 14px; background: var(--raise); border: 1px solid var(--line);
+  padding: 6px var(--side); min-height: 56px; box-sizing: border-box;
+  background: var(--raise); border-top: 1px solid var(--line);
   font-size: 15px;
 }
-.no-foot .toast { bottom: calc(12px + var(--safe-b)); }
+.toast-slot:has(+ .dock[hidden]) .toast { padding-bottom: max(6px, calc(var(--safe-b) - 12px)); }
 .toast-msg { flex: 1 1 150px; padding: 6px 0; line-height: 1.45; }
 .toast-acts { display: flex; gap: 18px; margin-inline-start: auto; }
 
@@ -452,6 +454,7 @@ i[class^='tj-'] { font-style: normal; }
   .flt.sort span { display: none; }
   .srow-n { width: 28px; }
   .seg-btn { padding: 0 9px; }
+  .pill { padding: 0 6px; }
   .step-val { min-width: 62px; }
   .fig b { font-size: 25px; }
 }
@@ -461,7 +464,6 @@ i[class^='tj-'] { font-style: normal; }
   .ring-time.long { font-size: 32px; }
   .goal { margin: 12px 0 7px; }
   .row { min-height: 56px; padding: 6px 0; }
-  .home-streak { padding-top: 11px; }
   .btn { min-height: 48px; }
   .body { padding-bottom: 14px; }
 }

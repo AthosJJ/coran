@@ -2,26 +2,36 @@
 
 PWA de suivi de lecture et de mémorisation du Coran (lecture **Ḥafṣ ʿan ʿĀṣim**), en HTML/CSS/JS vanilla, sans framework ni backend. Entièrement fonctionnelle hors ligne et installable sur l'écran d'accueil (iOS 16.4+, Android).
 
+## Organisation
+
+Trois onglets, et une seule vue par-dessus.
+
+- **Accueil** — quoi faire maintenant : le chrono, puis au plus trois suites, chacune à un tap (*Reprendre la lecture* au signet, *Continuer à mémoriser*, *Réviser* ou *Reprendre la révision*). En descendant, la progression.
+- **Sourates** — les 114 sourates, leur état et la part du Mushaf déjà mémorisée.
+- **Réglages** — l'objectif quotidien, les données, la mise à jour.
+- **La sourate ouverte** glisse au-dessus de l'onglet, qui reste en place dessous : on revient exactement où l'on était. Elle a deux modes, **Lire** et **Réciter**, et un bouton **Aa** pour l'affichage. Un glissement de gauche à droite la referme : elle suit le doigt, et reprend sa place si on la relâche trop tôt.
+
+Le thème (toujours à gauche) et la langue (toujours à droite) se changent en haut de chaque onglet.
+
 ## Fonctionnalités
 
-- **Accueil** — le chrono, puis au plus trois suites, chacune à un tap : *Reprendre la lecture* (au signet), *Continuer à mémoriser* (les sourates en cours), *Réviser*.
 - **Chrono de lecture** — le grand chiffre donne la lecture du jour ; pendant une séance, l'arc doré avance d'un cran par seconde et fait un tour par minute. La petite barre sous l'heure montre l'objectif du jour et passe au vert une fois atteint. Le chrono se lance aussi depuis le texte, et une pastille en haut de l'écran rappelle qu'il tourne (un tap l'arrête). Les séances sont découpées à minuit, un tap accidentel de moins de 10 s n'est pas compté, chaque séance enregistrée peut être annulée, et un chrono resté ouvert plus de 3 h déclenche une question (saisir la durée réelle, tout garder ou ignorer).
 - **Suivi des 114 sourates** — trois états : à apprendre → en cours → mémorisée, d'un tap sur le cercle (légende au premier lancement, annulation si une sourate mémorisée est décochée). **Recherche** tolérante (arabe sans harakāt, translittération, nom français, graphies françaises comme « nour » ou « yassine », numéro) avec bouton d'effacement, filtres et tri.
-- **Lecteur de sourate** — texte Uthmani intégral en plein écran, sans barre d'onglets. En haut : retour, nom de la sourate, chrono, options d'affichage (taille du texte, tajwid, thème, aller au verset) et « Réviser de mémoire » (l'œil barré). Un tap sur un verset pose le **signet de reprise**, un pincement change la taille du texte, un glissement de gauche à droite revient en arrière. En fin de sourate : son état, la révision de mémoire et la sourate suivante. La position survit aux changements d'onglet, à une rotation et à une relance ; l'écran reste allumé pendant la lecture.
-- **Révision masquée** — tirage pondéré par ancienneté de révision parmi les sourates mémorisées (ou révision d'une sourate précise depuis le lecteur). La sourate s'affiche en pointillés, premier verset visible ; après avoir récité le suivant, on le révèle en le touchant ou avec le grand bouton sous le pouce. Le texte ne bouge pas à la révélation. Les longues sourates (plus de 40 versets) se révisent **par passages de 20 versets**, qui s'enchaînent d'une fois sur l'autre. Une révision entamée survit à une relance ; en tirer une autre peut être annulé.
-- **Tajwid coloré** (optionnel) — voir la section dédiée ci-dessous.
-- **Statistiques** — sourates mémorisées et part du Mushaf réellement couverte (en versets), temps total, série de jours avec record, barres des 7 derniers jours avec ligne d'objectif, historique par jour ou par semaine, mis à jour en direct pendant une séance.
-- **Réglages** — thème nuit/jour, langue arabe (RTL) / français (LTR), objectif quotidien, taille du texte coranique (1 → 10, avec aperçu), tajwid, export/import JSON (avec confirmation et annulation), réinitialisation (double geste, annulable, les réglages sont conservés), recherche de mise à jour.
-- **Accessibilité** — contrastes conformes WCAG AA dans les deux thèmes, cibles tactiles de 44 px, accords grammaticaux arabes (العدد والمعدود) et français, compatibilité VoiceOver (annonces, états, focus conservé), respect de « réduire les animations ».
+- **Lire** — texte Uthmani intégral en plein écran. Un tap sur un verset pose le **signet de reprise**, un pincement change la taille du texte. En fin de sourate : son état, la récitation de mémoire et la sourate suivante. La position survit à une rotation et à une relance ; l'écran reste allumé.
+- **Réciter** — la sourate s'affiche en pointillés, premier verset visible ; après avoir récité le suivant, on le révèle en le touchant ou avec le grand bouton sous le pouce. Le texte ne bouge pas à la révélation. *Réviser*, depuis l'accueil, tire une sourate mémorisée en favorisant les moins récemment révisées ; *Réciter*, depuis une sourate, part du verset où l'on se trouve. Les longues sourates (plus de 40 versets) se révisent **par passages de 20 versets**, qui s'enchaînent d'une fois sur l'autre. Une récitation entamée survit à une relance ; en commencer une autre peut être annulé.
+- **Affichage (Aa)** — taille du texte coranique (1 → 10, soit 100 → 200 %), mode nuit/jour, **tajwid coloré** optionnel (voir la section dédiée ci-dessous) et accès direct à un verset.
+- **Progression** — série de jours avec record, temps total, barres des 7 derniers jours avec ligne d'objectif ou des 6 dernières semaines (une barre touchée donne sa valeur), mises à jour en direct pendant une séance. Elle apparaît avec la première séance enregistrée.
+- **Données** — export/import JSON (avec confirmation et annulation), réinitialisation (double geste, annulable, les réglages sont conservés).
+- **Accessibilité** — interface arabe (RTL) et française (LTR), contrastes conformes WCAG AA dans les deux thèmes, cibles tactiles de 44 px, accords grammaticaux arabes (العدد والمعدود) et français, compatibilité VoiceOver (annonces, états, focus conservé), respect de « réduire les animations ».
 
 ## Principes d'interface
 
 L'app sert à lire et à mémoriser : tout ce qui n'aide pas à cela est retiré.
 
-- **Le texte d'abord** : rien derrière, rien par-dessus. Le lecteur et la révision occupent tout l'écran.
+- **Le texte d'abord** : rien derrière, rien par-dessus. La sourate ouverte occupe tout l'écran ; un message ponctuel se pose en bande sur le bord bas.
 - **Aplats de couleur** : ni flou, ni ombre, ni motif, ni dégradé décoratif, ni animation en boucle. L'air entre les blocs remplace les cadres ; un filet suffit pour séparer deux lignes.
 - **Une action principale par écran**, en or plein ; les autres sont de simples liens.
-- **Rien ne se recrée à l'écran sans raison** : l'heure, les réglages et les versets révélés sont mis à jour en place. Pas de flash, pas de décalage, et presque aucun calcul quand le chrono tourne.
+- **Rien ne se recrée à l'écran sans raison** : l'onglet reste vivant sous la sourate ; l'heure, les réglages et les versets révélés sont mis à jour en place. Pas de flash, pas de décalage, et presque aucun calcul quand le chrono tourne.
 
 ## Données coraniques : source et raisons du choix
 
@@ -40,7 +50,7 @@ Pourquoi ce choix :
 
 Les annotations (`data/tajweed.json`) dérivent de [cpfair/quran-tajweed](https://github.com/cpfair/quran-tajweed) (licence BSD), des règles générées algorithmiquement sur le texte Tanzil Uthmani de 2017. Comme l'encodage Tanzil a légèrement évolué depuis, les indices ont été **réalignés verset par verset** (alignement de séquences sur classes d'équivalence de codepoints) puis **validés caractère par caractère** : seuls les spans dont le texte correspond exactement sont embarqués — 99,4 % des 60 057 annotations, couvrant 6 171 versets sur 6 236. Les ~0,5 % restants sont simplement non colorés (jamais colorés à tort), et des invariants par règle (hamzat al-waṣl = « ٱ », qalqala contient une lettre de قطبجد, etc.) ont tous été vérifiés.
 
-> ⚠️ Cette coloration est **générée automatiquement et indicative**. Elle aide à repérer les règles mais ne remplace ni un mushaf tajwid imprimé ni l'apprentissage auprès d'un enseignant. C'est pourquoi l'option est désactivée par défaut, avec un avertissement dans les Réglages.
+> ⚠️ Cette coloration est **générée automatiquement et indicative**. Elle aide à repérer les règles mais ne remplace ni un mushaf tajwid imprimé ni l'apprentissage auprès d'un enseignant. C'est pourquoi l'option est désactivée par défaut, avec un avertissement à côté de la légende.
 
 ## Typographie
 
@@ -73,9 +83,11 @@ Le dépôt n'a qu'**une seule branche, `main`**, qui est à la fois la branche p
 2. Bouton **Partager** → **Sur l'écran d'accueil**.
 3. L'app se lance en plein écran (standalone) et fonctionne ensuite hors ligne.
 
+> Hauteur d'écran : selon la version d'iOS, une app installée reçoit une hauteur de fenêtre trop courte (la zone de l'heure en moins, d'où une bande vide sous la barre du bas) ou, à l'inverse, un `100vh` trop grand (barre du bas coupée). `css/app.css` prend donc la plus petite des deux valeurs justes, `min(100lvh, 100dvh + env(safe-area-inset-top))`, et l'applique aussi à la page elle-même. Ne pas revenir à `100dvh` seul, ni recaler la hauteur sur `innerHeight`.
+
 ### Publier une mise à jour
 
-1. Avant de pousser, incrémenter **`VERSION` dans `sw.js`** (ex. `wird-v8`) et **`APP_VERSION` dans `js/app.js`** (affichée dans Réglages).
+1. Avant de pousser, incrémenter **`VERSION` dans `sw.js`** (ex. `wird-v9`) et **`APP_VERSION` dans `js/app.js`** (affichée dans Réglages).
 2. Pousser sur `main`, puis vérifier dans l'onglet **Actions** que le run « pages build and deployment » a construit ce commit-là (un build lancé à la seconde du push peut reprendre le commit précédent : il suffit alors de relancer le run).
 3. Côté utilisateur, deux chemins :
    - **automatique** : au prochain lancement en ligne, le navigateur détecte le nouveau `sw.js`, installe la nouvelle version et l'app affiche un bandeau « Nouvelle version prête — Actualiser » ;
@@ -86,7 +98,7 @@ Le dépôt n'a qu'**une seule branche, `main`**, qui est à la fois la branche p
 ```
 index.html          coquille de l'app
 css/app.css         thèmes nuit/crème, RTL/LTR, composants
-js/app.js           logique (chrono, sourates, lecteur, révision, stats, i18n)
+js/app.js           logique (chrono, sourates, lecture, récitation, progression, i18n)
 data/quran.json     texte Uthmani Hafs complet + noms français
 data/tajweed.json   annotations tajwid réalignées et vérifiées (cpfair/quran-tajweed)
 fonts/              KFGQPC Hafs, Reem Kufi, IBM Plex Sans Arabic (woff2)

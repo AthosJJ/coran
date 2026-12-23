@@ -2,17 +2,18 @@
    Vanilla JS · état en localStorage · données coraniques locales (data/quran.json)
 
    Deux niveaux d'écran, pas plus :
-   - cinq onglets : accueil, sourates, révision, statistiques, réglages ;
-   - deux vues plein écran, sans barre d'onglets, où seul le texte compte :
-     le lecteur (view « reader ») et la révision masquée (view « session »).
-   On quitte une vue par la flèche ou en glissant de gauche à droite. */
+   - trois onglets : accueil, sourates, réglages ;
+   - par-dessus, la sourate ouverte : une seule vue et deux modes, lire (view « reader »)
+     ou réciter de mémoire, texte masqué (view « session »).
+   La sourate glisse au-dessus de l'onglet, qui reste en place dessous. On la referme par la flèche
+   ou en la poussant du doigt de gauche à droite, et l'onglet est tel qu'on l'avait laissé. */
 (function () {
   'use strict';
 
   // ── Constantes ──────────────────────────────────────────
   const KEY = 'wird:v1';
-  const APP_VERSION = '1.4.0';
-  const TABS = ['home', 'surahs', 'review', 'stats', 'settings'];
+  const APP_VERSION = '1.5.0';
+  const TABS = ['home', 'surahs', 'settings'];
   const GOAL_MIN = 5, GOAL_MAX = 120, GOAL_STEP = 5;
   const THEME_COLOR = { night: '#0B1413', cream: '#F6EFE0' };
   const MIN_SESSION_SEC = 10;          // en dessous : tap accidentel, rien n'est enregistré
@@ -31,7 +32,6 @@
   }
   const AR_U = {
     day: { zero: 'يوم', one: 'يوم', two: 'يومان', few: 'أيام', many: 'يومًا', other: 'يوم' },
-    dayRun: { zero: 'يوم', one: 'يوم', two: 'يومان متتاليان', few: 'أيام متتالية', many: 'يومًا متتاليًا', other: 'يوم متتالٍ' },
     min: { zero: 'دقيقة', one: 'دقيقة', two: 'دقيقتان', few: 'دقائق', many: 'دقيقة', other: 'دقيقة' },
     hour: { zero: 'ساعة', one: 'ساعة', two: 'ساعتان', few: 'ساعات', many: 'ساعة', other: 'ساعة' },
     verse: { zero: 'آية', one: 'آية', two: 'آيتان', few: 'آيات', many: 'آية', other: 'آية' },
@@ -44,17 +44,16 @@
   const arCount = (n, u) => (n === 1 ? AR_ONE[u] : n === 2 ? AR_U[u].two : arNum(n) + ' ' + ar(n, u));
   const ar = (n, u) => pl('ar', n, AR_U[u]);
   const fr = (n, one, other) => pl('fr', n, { one: one, other: other });
-  /* « يوم واحد », « يومان متتاليان », « ٣ أيام متتالية », « ١١ يومًا متتاليًا » */
-  const arRun = (n) => (n === 1 ? AR_ONE.day : n === 2 ? AR_U.dayRun.two : arNum(n) + ' ' + ar(n, 'dayRun'));
 
   // ── i18n ────────────────────────────────────────────────
   /* Toutes les fonctions reçoivent des nombres BRUTS : la conversion en
      chiffres arabes-indiens se fait ici, jamais avant une comparaison. */
   const STR = {
     ar: {
-      tabs: { home: 'الرئيسية', surahs: 'السور', review: 'المراجعة', stats: 'الإحصاء', settings: 'الإعدادات' },
+      tabs: { home: 'الرئيسية', surahs: 'السور', settings: 'الإعدادات' },
       themeBtn: 'تبديل المظهر', langBtn: 'Français', back: 'رجوع',
-      displayBtn: 'خيارات العرض', testBtn: 'اختبر حفظك (النص مخفي)', testLong: 'اختبر حفظك',
+      displayBtn: 'خيارات عرض النص',
+      modes: { reader: 'قراءة', session: 'تسميع' }, modeLbl: 'قراءة أو تسميع', reciteLong: 'تسميع من الحفظ',
       ofGoal: (g) => 'من ' + arNum(g) + ' ' + ar(g, 'min') + ' اليوم',
       goalDone: 'بلغتَ هدف اليوم ✓',
       sessionLbl: (d) => 'منها ' + d + ' في هذه الجلسة',
@@ -66,7 +65,6 @@
       start: 'ابدأ القراءة', stop: 'إيقاف',
       recordingSR: 'بدأ تسجيل القراءة',
       chronoStart: 'تشغيل المؤقّت', pillLabel: 'القراءة جارية، اضغط للإيقاف',
-      streak: (n) => arRun(n) + ' من القراءة',
       resumeCap: 'متابعة القراءة',
       memoCap: 'متابعة الحفظ', memoCount: (n) => arCount(n, 'surah') + ' قيد الحفظ',
       revCap: 'المراجعة', revResumeCap: 'متابعة المراجعة',
@@ -75,7 +73,7 @@
       verseN: (v) => 'الآية ' + arNum(v),
       undo: 'تراجع',
       surahsTitle: 'السور',
-      surahsSub: (a, b) => arNum(a) + ' من ' + arNum(b) + ' سورة محفوظة',
+      surahsSub: (a, b) => arNum(a) + ' من ' + arNum(b) + ' سورة محفوظة', ofMushaf: (p) => arNum(p) + '٪ من المصحف',
       filters: { all: 'الكل', p: 'قيد الحفظ', l: 'محفوظة' },
       sorts: { mushaf: 'المصحف', length: 'الأقصر', status: 'الحالة' },
       sortLabel: 'الترتيب',
@@ -97,36 +95,23 @@
       gotoBm: (v) => 'إلى العلامة، الآية ' + arNum(v),
       nextSurah: 'السورة التالية',
       statusRow: 'حالة السورة',
-      revTitle: 'المراجعة',
-      revLead: 'تظهر السورة مخفيّة: اتلُ كل آية من حفظك، ثم اكشفها لتتحقّق.',
-      revEmpty: 'لا سور محفوظة بعد. في قائمة السور اضغط الدائرة بجانب السورة مرتين لتصبح محفوظة.',
-      goSurahs: 'إلى قائمة السور',
-      draw: 'اختر لي سورة', drawOther: 'اختر لي سورة أخرى', resume: 'متابعة',
-      poolCount: (n) => arCount(n, 'surahL'), poolOrder: 'الأقدم مراجعةً أولًا',
+      poolCount: (n) => arCount(n, 'surahL'),
       passage: (a, b) => 'الآيات ' + arNum(a) + '–' + arNum(b),
       revHint: 'اتلُ ما بعدها من حفظك، ثم اكشفه',
-      revealedOf: (i, n) => 'كُشِف ' + arNum(i) + ' من ' + arCount(n, 'verse'),
       revealNext: (n) => 'اكشف الآية ' + arNum(n),
       revDone: 'تمّت ✓', revDoneSR: 'تمّت المراجعة',
       revealAll: 'كشف الكل', anotherSurah: 'سورة أخرى', nextPassage: 'المقطع التالي',
       restart: 'من البداية', closeRev: 'إنهاء',
       revReplaced: 'استُبدلت المراجعة السابقة',
       maskedVerse: (n) => 'الآية ' + arNum(n) + ' مخفية، اضغط لكشفها',
-      statsTitle: 'الإحصاء',
-      learnedCap: 'سور محفوظة', of114: '/ ١١٤',
-      streakCap: 'أيام متتالية', record: (n) => 'الأطول ' + arNum(n),
+      streakCap: () => 'أيام متتالية', record: (n) => 'الأطول' + NBSP + arNum(n),
       totalCap: 'مجموع القراءة',
-      shareCap: 'المحفوظ من المصحف', pct: (p) => arNum(p) + '٪',
-      versesShare: (a, b) => arCount(a, 'verse') + ' من ' + arNum(b),
-      weekCap: 'آخر ٧ أيام',
+      daysCap: 'آخر ٧ أيام', weeksCap: 'آخر ٦ أسابيع', chartDays: 'الأيام', chartWeeks: 'الأسابيع',
+      weekOf: (d) => 'أسبوع ' + d, noReadDay: 'لا قراءة',
       goalLine: (d) => 'الهدف اليومي: ' + d,
-      histCap: 'السجلّ', histDays: 'الأيام', histWeeks: 'الأسابيع',
-      thisWeek: 'هذا الأسبوع', weekOf: (d) => 'أسبوع ' + d,
-      noReading: 'لا قراءة بعد', noReadDay: 'لا قراءة',
       setTitle: 'الإعدادات',
-      grpLook: 'المظهر', grpReading: 'القراءة', grpData: 'البيانات', grpApp: 'التطبيق',
+      grpReading: 'القراءة', grpData: 'البيانات', grpApp: 'التطبيق',
       themeRow: 'الوضع', themeNight: 'ليلي', themeDay: 'نهاري',
-      langRow: 'اللغة',
       goalCap: 'الهدف اليومي', goalUnit: (n) => ar(n, 'min'),
       goalDec: 'إنقاص الهدف', goalInc: 'زيادة الهدف',
       textSize: 'حجم نص المصحف', qsDec: 'تصغير النص', qsInc: 'تكبير النص',
@@ -158,9 +143,10 @@
       durHM: (h, m) => h > 0 ? arNum(h) + NBSP + 'س' + (m ? NBSP + arNum(m) + NBSP + 'د' : '') : arNum(m) + NBSP + 'د'
     },
     fr: {
-      tabs: { home: 'Accueil', surahs: 'Sourates', review: 'Révision', stats: 'Stats', settings: 'Réglages' },
+      tabs: { home: 'Accueil', surahs: 'Sourates', settings: 'Réglages' },
       themeBtn: 'Changer de thème', langBtn: 'العربية', back: 'Retour',
-      displayBtn: 'Options d’affichage', testBtn: 'Réviser de mémoire (texte masqué)', testLong: 'Réviser de mémoire',
+      displayBtn: 'Affichage du texte',
+      modes: { reader: 'Lire', session: 'Réciter' }, modeLbl: 'Lire ou réciter', reciteLong: 'Réciter de mémoire',
       ofGoal: (g) => 'sur ' + g + NBSP + 'min aujourd’hui',
       goalDone: 'Objectif du jour atteint ✓',
       sessionLbl: (d) => 'dont ' + d + ' cette séance',
@@ -172,7 +158,6 @@
       start: 'Commencer', stop: 'Arrêter',
       recordingSR: 'Chrono démarré',
       chronoStart: 'Démarrer le chrono', pillLabel: 'Chrono en cours, touche pour arrêter',
-      streak: (n) => n + ' ' + fr(n, 'jour de lecture', 'jours de lecture consécutifs'),
       resumeCap: 'Reprendre la lecture',
       memoCap: 'Continuer à mémoriser', memoCount: (n) => n + ' ' + fr(n, 'sourate', 'sourates') + ' en cours',
       revCap: 'Réviser', revResumeCap: 'Reprendre la révision',
@@ -181,7 +166,7 @@
       verseN: (v) => 'verset ' + v,
       undo: 'Annuler',
       surahsTitle: 'Sourates',
-      surahsSub: (a, b) => a + ' ' + fr(a, 'mémorisée', 'mémorisées') + ' sur ' + b,
+      surahsSub: (a, b) => a + ' ' + fr(a, 'mémorisée', 'mémorisées') + ' sur ' + b, ofMushaf: (p) => p + NBSP + '% du Mushaf',
       filters: { all: 'Toutes', p: 'En cours', l: 'Mémorisées' },
       sorts: { mushaf: 'Mushaf', length: 'Courtes', status: 'État' },
       sortLabel: 'Tri',
@@ -203,36 +188,23 @@
       gotoBm: (v) => 'Au signet · verset ' + v,
       nextSurah: 'Sourate suivante',
       statusRow: 'État de la sourate',
-      revTitle: 'Révision',
-      revLead: 'Une sourate s’affiche masquée. Récite chaque verset de mémoire, puis révèle-le pour vérifier.',
-      revEmpty: 'Aucune sourate mémorisée pour l’instant. Dans la liste, touche deux fois le cercle d’une sourate pour la marquer mémorisée.',
-      goSurahs: 'Voir les sourates',
-      draw: 'Tirer une sourate', drawOther: 'Tirer une autre sourate', resume: 'Reprendre',
-      poolCount: (n) => n + ' ' + fr(n, 'sourate mémorisée', 'sourates mémorisées'), poolOrder: 'les moins revues d’abord',
+      poolCount: (n) => n + ' ' + fr(n, 'sourate mémorisée', 'sourates mémorisées'),
       passage: (a, b) => 'versets ' + a + '–' + b,
       revHint: 'Récite la suite de mémoire, puis révèle-la',
-      revealedOf: (i, n) => i + ' ' + fr(i, 'verset révélé', 'versets révélés') + ' sur ' + n,
       revealNext: (n) => 'Révéler le verset ' + n,
       revDone: 'Révisée ✓', revDoneSR: 'Révision terminée',
       revealAll: 'Tout révéler', anotherSurah: 'Autre sourate', nextPassage: 'Passage suivant',
       restart: 'Recommencer', closeRev: 'Terminer',
       revReplaced: 'Révision précédente remplacée',
       maskedVerse: (n) => 'Verset ' + n + ' masqué, touche pour le révéler',
-      statsTitle: 'Statistiques',
-      learnedCap: 'sourates mémorisées', of114: '/ 114',
-      streakCap: 'jours d’affilée', record: (n) => 'record ' + n,
+      streakCap: (n) => fr(n, 'jour', 'jours') + ' d’affilée', record: (n) => 'record' + NBSP + n,
       totalCap: 'de lecture au total',
-      shareCap: 'Mushaf mémorisé', pct: (p) => p + NBSP + '%',
-      versesShare: (a, b) => a + ' ' + fr(a, 'verset', 'versets') + ' sur ' + frInt(b),
-      weekCap: '7 derniers jours',
+      daysCap: '7 derniers jours', weeksCap: '6 dernières semaines', chartDays: 'Jours', chartWeeks: 'Semaines',
+      weekOf: (d) => 'Semaine du ' + d, noReadDay: 'aucune lecture',
       goalLine: (d) => 'Objectif quotidien' + NBSP + ': ' + d,
-      histCap: 'Historique', histDays: 'Jours', histWeeks: 'Semaines',
-      thisWeek: 'Cette semaine', weekOf: (d) => 'Semaine du ' + d,
-      noReading: 'Pas encore de lecture', noReadDay: 'aucune lecture',
       setTitle: 'Réglages',
-      grpLook: 'Apparence', grpReading: 'Lecture', grpData: 'Données', grpApp: 'Application',
+      grpReading: 'Lecture', grpData: 'Données', grpApp: 'Application',
       themeRow: 'Mode', themeNight: 'Nuit', themeDay: 'Jour',
-      langRow: 'Langue',
       goalCap: 'Objectif quotidien', goalUnit: () => 'min',
       goalDec: 'Diminuer l’objectif', goalInc: 'Augmenter l’objectif',
       textSize: 'Taille du texte', qsDec: 'Réduire le texte', qsInc: 'Agrandir le texte',
@@ -299,17 +271,17 @@
   let filter = 'all';        // filtre de la liste des sourates
   let query = '';            // recherche dans la liste
   let sortMode = 'mushaf';   // mushaf | length | status
-  let listScroll = null;     // position de la liste à restaurer en fermant le lecteur
-  let readerPos = null;      // position exacte du lecteur pendant une révision lancée depuis lui
   let revSession = null;     // { surah, from, to, revealed: bool[], manual }
   let revDoneAt = 0;         // fin de révision : ignore le tap de trop juste après
   let recentDraws = [];
   let panelOpen = false;     // options d'affichage dépliées
-  let histMode = 'days';     // historique : days | weeks
-  let pickedDay = null;      // barre touchée dans les 7 derniers jours
+  let readPos = null;        // position exacte du lecteur, au cas où l'on ne fait qu'essayer la récitation
+  let chartMode = 'days';    // graphique de l'accueil : days | weeks
+  let picked = null;         // barre touchée dans ce graphique
+  let tabPos = {};           // position de défilement de chaque onglet
   let savedUntil = 0;        // affichage transitoire « séance enregistrée »
   let savedText = '';
-  let tickId = null, lastTickDay = '', prevTodaySec = null, lastStatsMin = -1;
+  let tickId = null, lastTickDay = '', prevTodaySec = null;
   let resetArmed = false, resetArmedAt = 0, resetTimer = null, updTimer = null;
   let toastActs = [];
   let storageWarned = false;
@@ -330,7 +302,7 @@
         if (!(s.quranScale >= 1 && s.quranScale <= 2)) s.quranScale = 1;
         if (TABS.indexOf(s.tab) === -1) s.tab = 'home';
         // jusqu'à la 1.3 le lecteur et la révision vivaient dans leur onglet
-        if (!('view' in old)) s.view = s.tab === 'surahs' && s.reader ? 'reader' : s.tab === 'review' && s.rev ? 'session' : null;
+        if (!('view' in old)) s.view = old.tab === 'surahs' && s.reader ? 'reader' : old.tab === 'review' && s.rev ? 'session' : null;
         if (s.view === 'reader' && !s.reader) s.view = null;
         if (s.view === 'session' && !s.rev) s.view = null;
         if (!s.view) s.reader = null;
@@ -348,13 +320,15 @@
 
   // ── Helpers ─────────────────────────────────────────────
   const $ = (sel) => document.querySelector(sel);
-  const appEl = $('#app'), topbarEl = $('#topbar'), bodyEl = document.getElementById('body');
+  const appEl = $('#app');
+  const rootEl = $('#root'), topEl = $('#topbar'), bodyEl = $('#body'), tabbarEl = $('#tabbar');
+  const layerEl = $('#layer'), layerTopEl = $('#layer-top'), panelEl = $('#panel'), textEl = $('#text'), dockEl = $('#dock');
+  const slotEl = $('#toast-slot');
   const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
   const t = () => STR[state.lang];
   const isAr = () => state.lang === 'ar';
   const arNum = (v) => String(v).replace(/[0-9]/g, (d) => AR_DIGITS[d]);
   const num = (v) => isAr() ? arNum(v) : String(v);
-  const frInt = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, '\u202F');
   const westNum = (s) => String(s).replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
   const surahOf = (n) => QURAN.surahs[n - 1];
   const surahLabel = (s) => (isAr() ? s.name : s.tr);
@@ -464,6 +438,12 @@
       if (isAr()) return new Intl.DateTimeFormat('ar-u-nu-arab', { weekday: 'narrow' }).format(d);
       return new Intl.DateTimeFormat('fr-FR', { weekday: 'short' }).format(d).replace('.', '').slice(0, 2);
     } catch (e) { return ''; }
+  }
+
+  /* « 23/11 » : début de semaine sous une barre du graphique */
+  function dayNum(d) {
+    try { return new Intl.DateTimeFormat(dLocale(), { day: 'numeric', month: 'numeric' }).format(d); }
+    catch (e) { return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1); }
   }
 
   // ── Agrégats de lecture ─────────────────────────────────
@@ -584,13 +564,9 @@
   const SORT_SVG = icon('<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5"></path>', 15);
   const STOP_SVG = '<svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor"></rect></svg>';
   const TIMER_SVG = icon('<circle cx="12" cy="13.5" r="7.5"></circle><path d="M12 9.5v4l2.6 1.6M9.5 2.8h5"></path>', 22);
-  const DISPLAY_SVG = icon('<path d="M4 8h9.4M18.6 8H20M4 16h1.4M10.6 16H20"></path><circle cx="16" cy="8" r="2.6"></circle><circle cx="8" cy="16" r="2.6"></circle>', 22);
-  const HIDE_SVG = icon('<path d="M3.5 3.5l17 17M10.6 10.7a2 2 0 0 0 2.8 2.8M6.7 6.9C4.4 8.2 3 10.2 2.4 12c1.2 3.2 4.7 6.8 9.6 6.8 1.8 0 3.3-.5 4.7-1.2M9.7 5.5c.7-.2 1.5-.3 2.3-.3 4.9 0 8.4 3.6 9.6 6.8-.4 1.1-1.1 2.2-2 3.3"></path>', 22);
   const TAB_ICONS = {
     home: icon('<path d="M5 20v-7.5C5 8 8 5 12 5s7 3 7 7.5V20"></path><path d="M3 20h18"></path><path d="M12 5V3.5"></path>', 23),
     surahs: icon('<path d="M4 5.5C6.4 4 9.6 4 12 5.5c2.4-1.5 5.6-1.5 8 0v13c-2.4-1.5-5.6-1.5-8 0-2.4-1.5-5.6-1.5-8 0z"></path><path d="M12 5.5v13"></path>', 23),
-    review: icon('<path d="M19.6 14.5A8 8 0 1 1 18 6.7l2 2"></path><path d="M20 4.2v4.5h-4.5"></path>', 23),
-    stats: icon('<path d="M5 20v-7"></path><path d="M12 20V6"></path><path d="M19 20v-10"></path>', 23),
     settings: icon('<path d="M4 7h8.8M17.2 7H20M4 12h2.8M11.2 12H20M4 17h9.8M18.2 17H20"></path><circle cx="15" cy="7" r="2.2"></circle><circle cx="9" cy="12" r="2.2"></circle><circle cx="16" cy="17" r="2.2"></circle>', 23)
   };
 
@@ -612,7 +588,6 @@
     if (today >= state.goalMin * 60) return { text: t().goalDone, ok: true };
     return { text: t().ofGoal(state.goalMin), ok: false };
   }
-  const streakText = (totals) => { const n = streakOf(totals); return n ? t().streak(n) : ''; };
 
   function rowHTML(action, cap, main) {
     return '<button class="row" data-action="' + action + '"><span class="row-txt"><span class="cap">' + cap + '</span>' +
@@ -658,8 +633,8 @@
         '<button class="btn run-btn" id="run-btn" data-action="toggle-run"></button>' +
       '</div>' +
       homeRowsHTML() +
-      '<p class="home-streak" id="streak">' + streakText(totals) + '</p>' +
-    '</section>';
+    '</section>' +
+    '<section class="past" id="past"></section>';
   }
 
   /* met à jour l'accueil en place, sans rien recréer */
@@ -686,8 +661,71 @@
       btn.dataset.on = String(running);
       btn.innerHTML = (running ? STOP_SVG : '') + '<span>' + (running ? t().stop : t().start) + '</span>';
     }
-    setText($('#streak'), streakText(totals));
+    paintPast(totals);
     setText($('#today-sr'), t().durHM(0, Math.floor(today / 60)) + ' ' + t().ofGoal(state.goalMin));
+  }
+
+  // ── Progression : sous l'accueil, dans son prolongement ─
+  const CHART_H = 92;
+  /* 7 jours ou 6 semaines, du plus ancien au plus récent */
+  function chartData(totals) {
+    if (chartMode === 'weeks') {
+      return weekTotals(totals, 6).reverse().map((w) => ({ sec: w.sec, lbl: dayNum(w.start), name: t().weekOf(dayMonth(w.start)) }));
+    }
+    return last7(totals).map((d) => ({ sec: d.sec, lbl: barDay(d.date), name: shortDate(d.date) }));
+  }
+  /* « 3 h 25 » ou « 25 min » : l'unité en petit */
+  function figDur(sec) {
+    const tm = Math.floor(sec / 60), h = Math.floor(tm / 60), m = tm % 60;
+    const u = (x) => '<small>' + x + '</small>';
+    if (isAr()) return h ? arNum(h) + u('س') + (m ? ' ' + arNum(m) + u('د') : '') : arNum(m) + u('د');
+    return h ? h + u('h') + (m ? ' ' + pad2(m) : '') : m + u('min');
+  }
+  function pastHTML() {
+    const weeks = chartMode === 'weeks';
+    const bars = Array.from({ length: weeks ? 6 : 7 }, (_, i) =>
+      '<button class="bar" data-action="pick-bar" data-i="' + i + '"><span class="bar-plot"><i></i></span><span class="bar-lbl"></span></button>');
+    return '<div class="figs">' +
+        '<p class="fig"><b id="fig-run"></b><span class="cap" id="fig-run-cap"></span></p>' +
+        '<p class="fig"><b id="fig-sum"></b><span class="cap">' + t().totalCap + '</span></p>' +
+      '</div>' +
+      '<div class="sec-head"><h2 id="chart-lbl">' + (weeks ? t().weeksCap : t().daysCap) + '</h2>' +
+        segHTML('chart-mode', [
+          { v: 'days', label: t().chartDays, on: !weeks }, { v: 'weeks', label: t().chartWeeks, on: weeks }
+        ], ' aria-labelledby="chart-lbl"') + '</div>' +
+      '<p class="chart-val" id="chart-val"></p>' +
+      '<div class="chart">' + bars.join('') + '<span class="chart-goal" id="chart-goal"></span></div>' +
+      '<p class="cap chart-key' + (weeks ? ' off' : '') + '">' + t().goalLine(fmtDur(state.goalMin * 60)) + '</p>';
+  }
+  /* remplit la progression en place : appelée à chaque tick, elle ne travaille que si un chiffre affiché change */
+  function paintPast(totals) {
+    const box = $('#past');
+    if (!box) return;
+    const on = state.sessions.length > 0;              // rien à montrer avant la première séance
+    if (on !== !!box.firstChild) { box.innerHTML = on ? pastHTML() : ''; box.dataset.key = ''; }
+    if (!on) return;
+    const sum = Object.values(totals).reduce((a, b) => a + b, 0), today = todaySec(totals);
+    const key = [state.sessions.length, Math.floor(sum / 60), Math.floor(today / 60), chartMode, picked, dayKey(new Date())].join();
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    const run = streakOf(totals);
+    setText($('#fig-run'), num(run));
+    setText($('#fig-run-cap'), t().streakCap(run) + SEP() + t().record(Math.max(state.best, run)));
+    $('#fig-sum').innerHTML = figDur(sum);
+    const data = chartData(totals), goal = chartMode === 'days' ? state.goalMin * 60 : 0;
+    const top = Math.max(goal, 60, ...data.map((d) => d.sec)) * 1.12;
+    const p = picked === null ? null : data[picked];
+    setText($('#chart-val'), p ? p.name + SEP() + (p.sec ? fmtDur(p.sec) : t().noReadDay) : fmtDur(data.reduce((a, d) => a + d.sec, 0)));
+    $('#chart-goal').hidden = !goal;
+    $('#chart-goal').style.top = (CHART_H - goal / top * CHART_H).toFixed(1) + 'px';
+    box.querySelectorAll('.bar').forEach((b, i) => {
+      const d = data[i];
+      b.classList.toggle('now', i === data.length - 1);
+      b.setAttribute('aria-pressed', String(picked === i));
+      b.setAttribute('aria-label', d.name + COLON() + (d.sec ? fmtDur(d.sec) : t().noReadDay));
+      b.querySelector('i').style.height = d.sec ? Math.max(3, d.sec / top * CHART_H).toFixed(1) + 'px' : '0';
+      setText(b.lastChild, d.lbl);
+    });
   }
 
   // ── Liste des sourates ──────────────────────────────────
@@ -746,6 +784,8 @@
     return rows.map(surahRowHTML).join('');
   }
   function refreshList() { const l = $('#surah-list'); if (l) l.innerHTML = surahListHTML(); }
+  const sortHTML = () => SORT_SVG + '<span>' + t().sorts[sortMode] + '</span>';
+  const sortLabel = () => t().sortLabel + COLON() + t().sorts[sortMode];
 
   function surahsHTML() {
     const flt = ['all', 'p', 'l'].map((f) =>
@@ -757,20 +797,31 @@
       '</div></div>';
     return '<section>' +
       '<div class="scr-head"><h1 class="title">' + t().surahsTitle + '</h1>' +
-        '<p class="sub" id="learned-sub">' + t().surahsSub(learnedCount(), 114) + '</p></div>' +
+        '<p class="sub" id="learned-sub"></p><div class="meter" id="learned-bar"><i></i></div></div>' +
       '<div class="search-wrap">' +
         '<input type="search" class="field" data-input="search" value="' + esc(query) + '" placeholder="' + esc(t().searchPh) + '" aria-label="' + esc(t().searchPh) + '" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' +
         '<button class="search-clear" data-action="clear-search" aria-label="' + esc(t().clearSearch) + '"' + (query ? '' : ' hidden') + '><span aria-hidden="true">×</span></button>' +
       '</div>' +
       '<div class="filters">' + flt +
-        '<button class="flt sort" data-action="sort-next" aria-label="' + esc(t().sortLabel + COLON() + t().sorts[sortMode]) + '">' + SORT_SVG + '<span>' + t().sorts[sortMode] + '</span></button>' +
+        '<button class="flt sort" data-action="sort-next" aria-label="' + esc(sortLabel()) + '">' + sortHTML() + '</button>' +
       '</div>' +
       legend +
       '<div id="surah-list">' + surahListHTML() + '</div>' +
     '</section>';
   }
 
-  // ── Texte coranique : parties communes au lecteur et à la révision ──
+  /* « 6 mémorisées sur 114 · 2 % du Mushaf » (part comptée en versets) et la barre correspondante */
+  function paintLearned() {
+    const sub = $('#learned-sub'), bar = $('#learned-bar');
+    if (!sub) return;
+    const count = (arr) => arr.reduce((a, s) => a + s.verses.length, 0);
+    const part = count(withStatus('l')) / count(QURAN.surahs) * 100;
+    setText(sub, t().surahsSub(learnedCount(), 114) + (part ? SEP() + t().ofMushaf(Math.max(1, Math.round(part))) : ''));
+    bar.hidden = !part;
+    bar.firstChild.style.width = part.toFixed(2) + '%';
+  }
+
+  // ── Texte coranique : parties communes à la lecture et à la récitation ──
   function surahHeadHTML(s, sub, after) {
     return '<header class="sh"><h1 class="sh-name" id="sh-name" lang="ar" dir="rtl" tabindex="-1">' + esc(s.name) + '</h1>' +
       '<p class="sh-sub">' + sub + '</p>' + after + '</header>';
@@ -778,7 +829,7 @@
   const frNames = (s) => esc(s.tr) + (sameNames(s) ? '' : ' · ' + esc(s.fr));
   const bismHTML = (s) => (s.n !== 1 && s.n !== 9 ? '<p class="bism" lang="ar" dir="rtl">' + bismillahHTML() + '</p>' : '');
 
-  // ── Lecteur ─────────────────────────────────────────────
+  // ── Lire ────────────────────────────────────────────────
   function readerHTML() {
     const s = surahOf(state.reader.surah);
     const bm = state.bookmark;
@@ -797,8 +848,8 @@
       '<p class="reader-text" lang="ar" dir="rtl">' + segs + '</p>' +
       '<div class="reader-end">' +
         '<span class="cap" id="st-lbl">' + t().statusRow + '</span>' +
-        segHTML('set-status', ['none', 'p', 'l'].map((v) => ({ v: v, label: t().statusSeg[v], on: st === v })), 'st-lbl', 'wide') +
-        '<button class="btn" data-action="review-this">' + t().testLong + '</button>' +
+        segHTML('set-status', ['none', 'p', 'l'].map((v) => ({ v: v, label: t().statusSeg[v], on: st === v })), ' aria-labelledby="st-lbl"', 'wide') +
+        '<button class="btn" data-action="recite">' + t().reciteLong + '</button>' +
         (next ? '<button class="btn quiet" data-action="open-surah" data-n="' + next.n + '"><span>' +
           t().nextSurah + SEP() + esc(surahLabel(next)) + '</span></button>' : '') +
       '</div>' +
@@ -814,7 +865,7 @@
   function paintBookmark() {
     if (state.view !== 'reader') return;
     const n = state.reader.surah, bm = state.bookmark;
-    document.querySelectorAll('.verse-seg.bookmarked').forEach((x) => { x.classList.remove('bookmarked'); x.removeAttribute('aria-current'); });
+    textEl.querySelectorAll('.verse-seg.bookmarked').forEach((x) => { x.classList.remove('bookmarked'); x.removeAttribute('aria-current'); });
     const seg = bm && bm.surah === n ? verseEl(bm.verse) : null;
     if (seg) { seg.classList.add('bookmarked'); seg.setAttribute('aria-current', 'true'); }
     const slot = $('#bm-slot');
@@ -822,14 +873,14 @@
   }
 
   // ── Position dans le texte ──────────────────────────────
-  const verseEl = (v) => $('#body .reader-text [data-v="' + v + '"]');
-  const bodyTop = () => bodyEl.getBoundingClientRect().top;
+  const verseEl = (v) => textEl.querySelector('.reader-text [data-v="' + v + '"]');
+  const textTop = () => textEl.getBoundingClientRect().top;
 
   function scrollToVerse(v, flash) {
     const seg = verseEl(v);
     if (!seg) return;
     const r = seg.getClientRects()[0] || seg.getBoundingClientRect();
-    bodyEl.scrollTop += r.top - bodyTop() - (flash ? 56 : 8);
+    textEl.scrollTop += r.top - textTop() - (flash ? 56 : 8);
     if (flash) {
       seg.classList.remove('flash');
       void seg.offsetWidth;
@@ -839,8 +890,8 @@
   /* verset lu en haut de l'écran. Les versets s'enchaînent sur une même ligne : si un
      verset commence sur la première ligne visible, c'est lui (et non la fin du précédent) qui compte. */
   function currentVerse() {
-    const top = bodyTop() + 6;
-    const segs = document.querySelectorAll('#body .reader-text .verse-seg');
+    const top = textTop() + 6;
+    const segs = textEl.querySelectorAll('.reader-text .verse-seg');
     for (let i = 0; i < segs.length; i++) {
       const rs = segs[i].getClientRects();
       let vis = null;
@@ -855,21 +906,21 @@
   }
   /* garde le même passage sous les yeux pendant que le texte change de taille ou de forme */
   function keepPlace(change) {
-    const seg = state.view && bodyEl.scrollTop > 0 ? verseEl(currentVerse()) : null;
-    const top = bodyTop();
+    const seg = state.view && textEl.scrollTop > 0 ? verseEl(currentVerse()) : null;
+    const top = textTop();
     let f = 0;
     if (seg) { const r = seg.getBoundingClientRect(); f = (top - r.top) / r.height; }
     const v = seg ? seg.dataset.v : null;
-    const y = bodyEl.scrollTop;
+    const y = textEl.scrollTop;
     change();
     const now = v && verseEl(v);
-    if (!now) { bodyEl.scrollTop = y; return; }
+    if (!now) { textEl.scrollTop = y; return; }
     const r = now.getBoundingClientRect();
-    bodyEl.scrollTop += r.top + f * r.height - bodyTop();
+    textEl.scrollTop += r.top + f * r.height - textTop();
   }
   let trackTimer = null, viewVerse = 1;      // verset lu, tenu à jour pour survivre à une rotation
-  function trackScroll() {
-    topbarEl.classList.toggle('scrolled', bodyEl.scrollTop > 4);
+  function trackText() {
+    layerTopEl.classList.toggle('scrolled', textEl.scrollTop > 4);
     if (!state.view) return;
     clearTimeout(trackTimer);
     trackTimer = setTimeout(() => {
@@ -879,7 +930,7 @@
     }, 300);
   }
 
-  // ── Révision ────────────────────────────────────────────
+  // ── Réciter de mémoire ──────────────────────────────────
   const revPool = () => withStatus('l').map((s) => s.n);
 
   function makeSession(n, from, manual) {
@@ -928,28 +979,6 @@
     announce(t().revDoneSR);
   }
 
-  /* onglet Révision : reprendre, tirer une sourate, ou expliquer comment commencer */
-  function reviewHTML() {
-    const pool = revPool();
-    const btn = (cls, action, label) => '<button class="' + cls + '" data-action="' + action + '">' + label + '</button>';
-    let mid;
-    if (revPending()) {
-      const s = surahOf(revSession.surah);
-      mid = '<p class="stage-name" lang="ar" dir="rtl">' + esc(s.name) + '</p>' +
-        '<p class="stage-lead">' + (isAr() ? '' : esc(s.tr) + ' · ') +
-          (revPartial() ? t().passage(revSession.from, revSession.to) + SEP() : '') +
-          t().revealedOf(revDoneCount(), revSession.revealed.length) + '</p>' +
-        btn('btn', 'resume-rev', t().resume) +
-        (pool.length ? btn('link', 'draw', t().drawOther) : '');
-    } else if (pool.length) {
-      mid = '<p class="stage-lead">' + t().revLead + '</p>' + btn('btn', 'draw', t().draw) +
-        '<p class="cap">' + t().poolCount(pool.length) + (pool.length > 2 ? SEP() + t().poolOrder : '') + '</p>';
-    } else {
-      mid = '<p class="stage-lead">' + t().revEmpty + '</p>' + btn('btn', 'go-surahs', t().goSurahs);
-    }
-    return '<section class="stage"><h1 class="title">' + t().revTitle + '</h1><div class="stage-mid">' + mid + '</div></section>';
-  }
-
   /* masque qui garde la largeur réelle du texte : aucun décalage à la révélation */
   function maskedSegHTML(n, v, isNext) {
     return '<span class="verse-seg masked' + (isNext ? ' next' : '') + '" data-action="reveal-verse" data-v="' + n + '" role="button" tabindex="0" aria-label="' +
@@ -973,9 +1002,11 @@
     '</section>';
   }
 
-  /* pied de la révision : une action principale sous le pouce, deux secondaires en dessous.
+  /* pied de la récitation : une action principale sous le pouce, deux secondaires en dessous.
      Mis à jour en place tant que ses boutons sont les mêmes : le focus et VoiceOver y restent. */
   function renderDock() {
+    dockEl.hidden = state.view !== 'session';
+    if (dockEl.hidden) return;
     const s = surahOf(revSession.surah);
     const canDraw = !revSession.manual && revPool().some((n) => n !== s.n);
     const done = revComplete(), count = revDoneCount(), total = revSession.revealed.length;
@@ -990,12 +1021,12 @@
       left = ['reveal-all', t().revealAll];
       right = canDraw ? ['draw', t().anotherSurah] : count > 1 ? ['restart-rev', t().restart] : null;
     }
-    const foot = $('#foot'), shape = [main[0], left[0], right && right[0], state.lang].join(' ');
-    if (!foot.firstChild || foot.firstChild.dataset.shape !== shape) {
+    const shape = [main[0], left[0], right && right[0], state.lang].join(' ');
+    if (dockEl.dataset.shape !== shape) {
       const link = (b) => (b ? '<button class="link" data-action="' + b[0] + '">' + b[1] + '</button>' : '<span></span>');
-      foot.innerHTML = '<div class="dock" data-shape="' + shape + '"><div class="prog"><i></i></div>' +
-        '<button class="btn" data-action="' + main[0] + '"></button>' +
-        '<div class="dock-more">' + link(left) + '<span class="dock-count"></span>' + link(right) + '</div></div>';
+      dockEl.dataset.shape = shape;
+      dockEl.innerHTML = '<div class="prog"><i></i></div><button class="btn" data-action="' + main[0] + '"></button>' +
+        '<div class="dock-more">' + link(left) + '<span class="dock-count"></span>' + link(right) + '</div>';
     }
     const prog = $('.prog'), c = $('.dock-count');
     prog.classList.toggle('done', done);
@@ -1033,24 +1064,23 @@
     toast(t().revReplaced, { duration: 7000, actions: [{ label: t().undo, fn: () => {
       revSession = prev;
       persistRev();
-      if (state.view === 'session') enterSession(true); else if (!state.view) rerenderHere();
+      if (state.view === 'session') enterSession(true);
     } }] });
   }
+  /* affiche la récitation en cours : depuis le haut, ou au premier verset encore masqué */
   function enterSession(atMasked) {
-    leaveListOrReader();
     state.view = 'session';
     panelOpen = false;
-    persistRev();
-    renderChrome();
-    renderBody();
     viewVerse = revSession.from;
-    if (atMasked) revPosition(); else bodyEl.scrollTop = 0;
+    persistRev();
+    showText(() => { if (atMasked) revPosition(); else textEl.scrollTop = 0; });
   }
-  /* reprise : le premier verset encore masqué, dans le haut de l'écran */
   function revPosition() {
     const m = nextMasked() && verseEl(nextMasked());
-    if (!m) { bodyEl.scrollTop = 0; return; }
-    bodyEl.scrollTop += m.getClientRects()[0].top - bodyTop() - bodyEl.clientHeight * 0.35;
+    if (!m) { textEl.scrollTop = 0; return; }
+    const h = textEl.clientHeight;
+    const y = textEl.scrollTop + m.getClientRects()[0].top - textTop() - h * 0.35;
+    textEl.scrollTop = y < h * 0.25 ? 0 : y;       // encore tout en haut : le titre reste entier
   }
 
   function unmask(seg, s) {
@@ -1065,97 +1095,30 @@
     revSession.revealed[v - revSession.from] = true;
     unmask(seg, surahOf(revSession.surah));
     const nx = nextMasked();
-    const old = $('#body .verse-seg.next');
+    const old = textEl.querySelector('.verse-seg.next');
     if (old) old.classList.remove('next');
     if (nx) verseEl(nx).classList.add('next'); else completeRev();
     persistRev();
     const hint = $('#rev-hint');
     if (hint) hint.classList.add('off');
-    renderFoot();
+    renderDock();
     revealScroll(seg, nx ? verseEl(nx) : null);
   }
   /* garde à l'écran le verset révélé et le début du suivant, sans défiler à chaque tap */
   function revealScroll(cur, next) {
-    const box = bodyEl.getBoundingClientRect();
+    const box = textEl.getBoundingClientRect();
     const first = cur.getClientRects()[0], rs = cur.getClientRects();
     const goal = next ? next.getClientRects()[0] : rs[rs.length - 1];
     let d = 0;
     if (first.top < box.top) d = first.top - box.top - 12;
     else if (goal.bottom > box.bottom - 12) d = Math.min(goal.bottom - box.bottom + box.height * 0.35, first.top - box.top - 12);
-    if (Math.abs(d) > 1) bodyEl.scrollBy({ top: d, behavior: reducedMotion() ? 'auto' : 'smooth' });
-  }
-
-  // ── Statistiques ────────────────────────────────────────
-  function weekHTML(week) {
-    const goalSec = state.goalMin * 60, H = 92;
-    const cap = Math.max(goalSec, ...week.map((d) => d.sec)) * 1.12;
-    return '<div class="week">' + week.map((d, i) =>
-      '<button class="wday' + (i === 6 ? ' today' : '') + '" data-action="pick-day" data-i="' + i + '" aria-pressed="' + (pickedDay === i) +
-        '" aria-label="' + esc(shortDate(d.date) + COLON() + (d.sec ? fmtDur(d.sec) : t().noReadDay)) + '">' +
-        '<span class="wday-plot">' + (d.sec ? '<i style="height:' + Math.max(3, d.sec / cap * H).toFixed(1) + 'px"></i>' : '') + '</span>' +
-        '<span class="wday-lbl">' + esc(barDay(d.date)) + '</span></button>').join('') +
-      '<div class="wgoal" style="top:' + (H - goalSec / cap * H).toFixed(1) + 'px"></div></div>' +
-      '<p class="cap wgoal-key">' + t().goalLine(fmtDur(goalSec)) + '</p>';
-  }
-  function weekValText(week) {
-    const d = pickedDay === null ? null : week[pickedDay];
-    return d ? shortDate(d.date) + SEP() + (d.sec ? fmtDur(d.sec) : t().noReadDay) : fmtDur(week.reduce((a, x) => a + x.sec, 0));
-  }
-  function histHTML(totals) {
-    const row = (a, b) => '<div class="hist-row"><span>' + esc(a) + '</span><span>' + b + '</span></div>';
-    if (histMode === 'weeks') {
-      return weekTotals(totals, 6).map((w, i) => row(i === 0 ? t().thisWeek : t().weekOf(dayMonth(w.start)), fmtDur(w.sec))).join('');
-    }
-    const days = Object.keys(totals).filter((k) => totals[k] > 0).sort().reverse().slice(0, 10);
-    return days.length ? days.map((k) => row(shortDate(new Date(k + 'T12:00:00')), fmtDur(totals[k]))).join('') : row(t().noReading, '');
-  }
-  /* « 3 h 25 » ou « 25 min » : l'unité en petit */
-  function figDur(sec) {
-    const tm = Math.floor(sec / 60), h = Math.floor(tm / 60), m = tm % 60;
-    const u = (x) => '<small>' + x + '</small>';
-    if (isAr()) return h ? arNum(h) + u('س') + (m ? ' ' + arNum(m) + u('د') : '') : arNum(m) + u('د');
-    return h ? h + u('h') + (m ? ' ' + pad2(m) : '') : m + u('min');
-  }
-
-  function statsHTML() {
-    const totals = liveTotals();
-    const inProg = withStatus('p').length;
-    const tv = QURAN.surahs.reduce((a, s) => a + s.verses.length, 0);
-    const lv = withStatus('l').reduce((a, s) => a + s.verses.length, 0);
-    const pct = lv ? Math.max(1, Math.round(lv / tv * 100)) : 0;
-    const streak = streakOf(totals);
-    const week = last7(totals);
-    const fig = (big, cap, note) => '<div class="fig"><b>' + big + '</b><span class="cap">' + cap + (note ? '<br>' + note : '') + '</span></div>';
-    return '<section>' +
-      '<div class="scr-head"><h1 class="title">' + t().statsTitle + '</h1></div>' +
-      '<div class="figs">' +
-        fig(num(learnedCount()) + '<small>' + t().of114 + '</small>', t().learnedCap, '') +
-        fig(num(streak), t().streakCap, t().record(Math.max(state.best, streak))) +
-        fig(figDur(Object.values(totals).reduce((a, b) => a + b, 0)), t().totalCap, '') +
-      '</div>' +
-      '<div class="sec">' +
-        '<div class="sec-head"><h2>' + t().shareCap + '</h2><span class="val">' + t().pct(pct) + '</span></div>' +
-        '<div class="meter"><i style="width:' + (lv / tv * 100).toFixed(2) + '%"' + (lv ? '' : ' hidden') + '></i></div>' +
-        '<p class="cap">' + t().versesShare(lv, tv) + (inProg ? SEP() + t().memoCount(inProg) : '') + '</p>' +
-      '</div>' +
-      '<div class="sec">' +
-        '<div class="sec-head"><h2>' + t().weekCap + '</h2><span class="val" id="week-val" aria-live="polite">' + esc(weekValText(week)) + '</span></div>' +
-        '<div id="week">' + weekHTML(week) + '</div>' +
-      '</div>' +
-      '<div class="sec">' +
-        '<div class="sec-head"><h2 id="hist-lbl">' + t().histCap + '</h2>' + segHTML('hist-mode', [
-          { v: 'days', label: t().histDays, on: histMode === 'days' }, { v: 'weeks', label: t().histWeeks, on: histMode === 'weeks' }
-        ], 'hist-lbl') + '</div>' +
-        '<div class="hist" id="hist">' + histHTML(totals) + '</div>' +
-      '</div>' +
-    '</section>';
+    if (Math.abs(d) > 1) textEl.scrollBy({ top: d, behavior: reducedMotion() ? 'auto' : 'smooth' });
   }
 
   // ── Réglages et options d'affichage ─────────────────────
-  function segHTML(action, options, labelId, cls) {
-    return '<div class="seg' + (cls ? ' ' + cls : '') + '" role="group"' + (labelId ? ' aria-labelledby="' + labelId + '"' : '') + '>' + options.map((o) =>
-      '<button class="seg-btn' + (o.on ? ' on' : '') + '" data-action="' + action + '" data-v="' + o.v + '" aria-pressed="' + !!o.on + '"' +
-        (o.lang ? ' lang="' + o.lang + '"' : '') + '>' + esc(o.label) + '</button>'
+  function segHTML(action, options, label, cls) {
+    return '<div class="seg' + (cls ? ' ' + cls : '') + '" role="group"' + label + '>' + options.map((o) =>
+      '<button class="seg-btn' + (o.on ? ' on' : '') + '" data-action="' + action + '" data-v="' + o.v + '" aria-pressed="' + !!o.on + '">' + esc(o.label) + '</button>'
     ).join('') + '</div>';
   }
   /* bascule un choix sans recréer la ligne */
@@ -1176,19 +1139,18 @@
   const qsValHTML = () => num(qsLevel()) + '<small>/ ' + num(QS_LEVELS) + '</small>';
   const setRow = (label, ctrl, id) => '<div class="set-row"><span class="set-label"' + (id ? ' id="' + id + '"' : '') + '>' + label + '</span>' + ctrl + '</div>';
 
-  /* mêmes lignes dans les Réglages et sous la barre du lecteur */
-  const sizeRowHTML = () => setRow(t().textSize, stepperHTML('qs-dec', 'qs-inc', t().qsDec, t().qsInc, 'qs-val', qsValHTML()));
-  const themeRowHTML = () => setRow(t().themeRow, segHTML('set-theme', [
-    { v: 'night', label: t().themeNight, on: state.theme === 'night' }, { v: 'cream', label: t().themeDay, on: state.theme === 'cream' }
-  ], 'lbl-theme'), 'lbl-theme');
-  const tajRowHTML = () => setRow(t().tajRow, segHTML('set-taj', [
-    { v: 'off', label: t().tajOff, on: !state.tajweed }, { v: 'on', label: t().tajOn, on: state.tajweed }
-  ], 'lbl-taj'), 'lbl-taj');
-  const tajLegendHTML = () => (state.tajweed ? '<div class="tj-legend">' + ['m2', 'm4', 'm6', 'gh', 'ql', 'sl'].map((g) =>
-    '<span class="tj-key"><i class="tj-dot tj-' + g + '"></i>' + esc(t().tajLegend[g]) + '</span>').join('') + '</div>' : '');
-
+  /* bouton « Aa » de la sourate : tout ce qui touche à l'affichage du texte, sous les yeux de qui lit */
   function panelHTML() {
-    return sizeRowHTML() + themeRowHTML() + tajRowHTML() + tajLegendHTML() +
+    return setRow(t().textSize, stepperHTML('qs-dec', 'qs-inc', t().qsDec, t().qsInc, 'qs-val', qsValHTML())) +
+      setRow(t().themeRow, segHTML('set-theme', [
+        { v: 'night', label: t().themeNight, on: state.theme === 'night' }, { v: 'cream', label: t().themeDay, on: state.theme === 'cream' }
+      ], ' aria-labelledby="lbl-theme"'), 'lbl-theme') +
+      setRow(t().tajRow, segHTML('set-taj', [
+        { v: 'off', label: t().tajOff, on: !state.tajweed }, { v: 'on', label: t().tajOn, on: state.tajweed }
+      ], ' aria-labelledby="lbl-taj"'), 'lbl-taj') +
+      (state.tajweed ? '<div class="tj-legend">' + ['m2', 'm4', 'm6', 'gh', 'ql', 'sl'].map((g) =>
+        '<span class="tj-key"><i class="tj-dot tj-' + g + '"></i>' + esc(t().tajLegend[g]) + '</span>').join('') +
+        '<p class="set-note">' + t().tajNote + '</p></div>' : '') +
       (state.view === 'reader' ? '<div class="set-row"><label class="set-label" for="goto">' + t().gotoLabel + '</label>' +
         '<input class="field num" id="goto" type="text" inputmode="numeric" enterkeyhint="go" data-input="goto-verse" placeholder="' + esc(t().gotoPh) + '" autocomplete="off"></div>' : '');
   }
@@ -1199,16 +1161,7 @@
     const sec = (title, rows) => '<section class="set-sec"><h2>' + title + '</h2>' + rows + '</section>';
     return '<section>' +
       '<div class="scr-head"><h1 class="title">' + t().setTitle + '</h1></div>' +
-      sec(t().grpLook, themeRowHTML() +
-        setRow(t().langRow, segHTML('set-lang', [
-          { v: 'ar', label: 'العربية', on: isAr(), lang: 'ar' }, { v: 'fr', label: 'Français', on: !isAr(), lang: 'fr' }
-        ], 'lbl-lang'), 'lbl-lang')) +
-      sec(t().grpReading,
-        setRow(t().goalCap, stepperHTML('goal-dec', 'goal-inc', t().goalDec, t().goalInc, 'goal-val', goalValHTML())) +
-        sizeRowHTML() +
-        '<div class="reader-text qs-preview" lang="ar" dir="rtl" aria-hidden="true">' + bismillahHTML() + '</div>' +
-        tajRowHTML() + tajLegendHTML() +
-        (state.tajweed ? '<p class="set-note">' + t().tajNote + '</p>' : '')) +
+      sec(t().grpReading, setRow(t().goalCap, stepperHTML('goal-dec', 'goal-inc', t().goalDec, t().goalInc, 'goal-val', goalValHTML()))) +
       sec(t().grpData,
         act('export-data', t().exportBtn, state.lastExport ? t().lastExport(dayMonth(new Date(state.lastExport))) : t().noExport) +
         act('import-data', t().importBtn, '') +
@@ -1237,7 +1190,7 @@
     state.lastExport = Date.now();
     save();
     toast(t().exportOk);
-    if (!state.view && state.tab === 'settings') rerenderHere();
+    if (!state.view && state.tab === 'settings') rerenderRoot();
   }
   function exportData() {
     const live = state.runningSince ? splitByDay(state.runningSince, Date.now()) : [];
@@ -1318,7 +1271,7 @@
   function replaceState(next) {
     state = next;
     normalizeQuranScale();
-    panelOpen = false; readerPos = null; listScroll = null; pickedDay = null;
+    panelOpen = false; readPos = null; picked = null; tabPos = {};
     restoreRev();
     save();
     render();
@@ -1416,11 +1369,14 @@
     el.innerHTML = '<span class="toast-msg">' + esc(msg) + '</span>' +
       (toastActs.length ? '<span class="toast-acts">' + toastActs.map((a, i) =>
         '<button class="link" data-action="toast-act" data-i="' + i + '">' + esc(a.label) + '</button>').join('') + '</span>' : '');
-    $('#toast-slot').appendChild(el);
+    slotEl.appendChild(el);
+    placeToast();
     announce(msg);
     if (!opts.sticky) setTimeout(() => el.remove(), opts.duration || (toastActs.length ? 5000 : 3500));
   }
   function closeToast() { const el = $('#toast'); if (el) el.remove(); toastActs = []; }
+  /* posé juste au-dessus du pied du plan visible : les onglets, ou les boutons de la récitation */
+  function placeToast() { (state.view ? dockEl : tabbarEl).before(slotEl); }
   function announce(msg) {
     const sr = $('#sr-status');
     if (!sr) return;
@@ -1428,51 +1384,53 @@
     setTimeout(() => { sr.textContent = msg; }, 60);
   }
 
-  // ── Barre du haut, pied, options d'affichage ────────────
+  // ── Barres : onglets et sourate ─────────────────────────
   const tbHTML = (action, label, inner, extra) => '<button class="tb" data-action="' + action + '" aria-label="' + esc(label) + '"' + (extra || '') + '>' + inner + '</button>';
   const pillHTML = () => '<button class="pill" data-action="toggle-run" aria-label="' + esc(t().pillLabel) + '">' + STOP_SVG +
-    '<span class="clk" id="pill-clock">' + clockHTML(runningElapsed()) + '</span></button>';
+    '<span class="clk pill-clock">' + clockHTML(runningElapsed()) + '</span></button>';
 
-  /* emplacement du chrono dans la barre : icône à l'arrêt (vues plein écran), temps en cours sinon */
-  const runSlotHTML = () => (state.runningSince ? pillHTML() : state.view ? tbHTML('toggle-run', t().chronoStart, TIMER_SVG) : '');
-
+  /* thème à gauche, langue à droite, dans tous les onglets et dans les deux langues */
   function renderTop() {
-    const top = topbarEl;
-    top.classList.toggle('root', !state.view);
-    if (!state.view) {
-      top.innerHTML = tbHTML('theme', t().themeBtn, state.theme === 'night' ? SUN_SVG : MOON_SVG) +
-        (state.tab === 'home' ? '<span class="brand" lang="ar" aria-hidden="true">وِرد</span>' : '<span class="run-slot">' + runSlotHTML() + '</span>') +
-        tbHTML('lang', t().langBtn, isAr() ? 'FR' : 'ع', ' lang="' + (isAr() ? 'fr' : 'ar') + '"');
-      return;
+    topEl.innerHTML = tbHTML('theme', t().themeBtn, state.theme === 'night' ? SUN_SVG : MOON_SVG) +
+      (state.tab === 'home' ? '<span class="brand" lang="ar" aria-hidden="true">وِرد</span>' : '<span class="run-slot"></span>') +
+      tbHTML('lang', t().langBtn, isAr() ? 'FR' : 'ع', ' lang="' + (isAr() ? 'fr' : 'ar') + '"');
+    topEl.classList.toggle('scrolled', bodyEl.scrollTop > 4);
+    renderRunSlots();
+  }
+  function renderTabs() {
+    if (tabbarEl.dataset.lang !== state.lang) {
+      tabbarEl.dataset.lang = state.lang;
+      tabbarEl.innerHTML = TABS.map((id) => '<button class="tab" data-action="tab" data-tab="' + id + '">' +
+        TAB_ICONS[id] + '<span>' + t().tabs[id] + '</span></button>').join('');
     }
-    const s = surahOf(state.view === 'reader' ? state.reader.surah : revSession.surah);
-    top.innerHTML = tbHTML('back', t().back, BACK_SVG) +
-      '<span class="tb-title" id="bar-title" aria-hidden="true">' + esc(surahLabel(s)) + '</span>' +
-      '<span class="run-slot">' + runSlotHTML() + '</span>' +
-      tbHTML('panel', t().displayBtn, DISPLAY_SVG, ' aria-expanded="' + panelOpen + '" aria-controls="panel"') +
-      (state.view === 'reader' ? tbHTML('review-this', t().testBtn, HIDE_SVG) : '');
-    observeTitle();
+    for (const b of tabbarEl.children) {
+      const on = b.dataset.tab === state.tab;
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    }
+  }
+  /* barre de la sourate : retour, lire ou réciter, chrono, affichage du texte. Toujours les mêmes places. */
+  function renderLayerTop() {
+    if (layerTopEl.dataset.lang !== state.lang) {
+      layerTopEl.dataset.lang = state.lang;
+      layerTopEl.innerHTML = tbHTML('back', t().back, BACK_SVG) +
+        segHTML('mode', ['reader', 'session'].map((v) => ({ v: v, label: t().modes[v] })), ' aria-label="' + esc(t().modeLbl) + '"') +
+        '<span class="run-slot"></span>' +
+        tbHTML('panel', t().displayBtn, '<span class="aa" aria-hidden="true">' + (isAr() ? 'أ<small>أ</small>' : 'A<small>a</small>') + '</span>', ' aria-controls="panel"');
+    }
+    pressSeg(layerTopEl.querySelector('[data-v="' + state.view + '"]'));
+    renderRunSlots();
+  }
+  /* chrono dans les barres : le temps en cours (un tap l'arrête) ; à l'arrêt, une icône dans la sourate seulement */
+  function renderRunSlots() {
+    document.querySelectorAll('.run-slot').forEach((slot) => {
+      slot.innerHTML = state.runningSince ? pillHTML() : layerEl.contains(slot) ? tbHTML('toggle-run', t().chronoStart, TIMER_SVG) : '';
+    });
   }
   function renderPanel() {
-    const p = $('#panel'), on = !!state.view && panelOpen;
-    p.hidden = !on;
-    p.innerHTML = on ? panelHTML() : '';
-  }
-  function renderFoot() {
-    const foot = $('#foot');
-    foot.hidden = state.view === 'reader';
-    if (state.view === 'session') { renderDock(); return; }
-    foot.innerHTML = state.view === 'reader' ? '' : '<nav class="tabbar">' + TABS.map((id) =>
-        '<button class="tab' + (state.tab === id ? ' on' : '') + '" data-action="tab" data-tab="' + id + '"' + (state.tab === id ? ' aria-current="page"' : '') + '>' +
-          TAB_ICONS[id] + '<span>' + t().tabs[id] + '</span></button>').join('') + '</nav>';
-  }
-  function renderChrome() {
-    const app = $('#app');
-    app.classList.toggle('focus-view', !!state.view);
-    app.classList.toggle('no-foot', state.view === 'reader');
-    renderTop();
-    renderPanel();
-    renderFoot();
+    panelEl.hidden = !panelOpen;
+    panelEl.innerHTML = panelOpen ? panelHTML() : '';
+    $('[data-action="panel"]').setAttribute('aria-expanded', String(panelOpen));
   }
 
   function applyChrome() {
@@ -1480,38 +1438,36 @@
     root.lang = state.lang;
     root.dir = isAr() ? 'rtl' : 'ltr';
     root.dataset.theme = state.theme;
-    const app = $('#app');
-    app.style.setProperty('--qs', state.quranScale);
-    app.classList.toggle('qs-big', qsLevel() >= 7);
+    appEl.style.setProperty('--qs', state.quranScale);
+    appEl.classList.toggle('qs-big', qsLevel() >= 7);
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = THEME_COLOR[state.theme];
   }
 
   // ── Rendu ───────────────────────────────────────────────
-  function renderBody() {
+  /* l'onglet courant */
+  function renderRoot() {
     if (!QURAN) return;
-    resetArmed = false;
-    clearTimeout(resetTimer);
-    const html = state.view === 'reader' ? readerHTML : state.view === 'session' ? sessionHTML :
-      { home: homeHTML, surahs: surahsHTML, review: reviewHTML, stats: statsHTML, settings: settingsHTML }[state.tab];
-    bodyEl.innerHTML = html();
-    if (state.view) observeTitle();
-    else if (state.tab === 'home') patchHome();
-    syncWakeLock();
+    disarmReset();
+    bodyEl.innerHTML = { home: homeHTML, surahs: surahsHTML, settings: settingsHTML }[state.tab]();
+    if (state.tab === 'home') patchHome();
+    if (state.tab === 'surahs') paintLearned();
   }
-  function render() { applyChrome(); renderChrome(); renderBody(); }
-  /* même écran, mêmes yeux : le contenu change, la position non */
-  function rerenderHere() { keepPlace(renderBody); }
-
-  /* le nom de la sourate n'apparaît dans la barre qu'une fois le titre défilé */
-  let titleObs = null;
-  function observeTitle() {
-    if (titleObs) titleObs.disconnect();
-    const title = $('#sh-name'), name = $('#bar-title');
-    if (!title || !name) return;
-    if (!('IntersectionObserver' in window)) { name.classList.add('show'); return; }
-    titleObs = new IntersectionObserver((es) => name.classList.toggle('show', !es[es.length - 1].isIntersecting), { root: bodyEl });
-    titleObs.observe(title);
+  function rerenderRoot() { const y = bodyEl.scrollTop; renderRoot(); bodyEl.scrollTop = y; }
+  /* la sourate ouverte, dans son mode */
+  function renderLayer() {
+    layerEl.dataset.mode = state.view;
+    renderLayerTop();
+    renderPanel();
+    textEl.innerHTML = state.view === 'reader' ? readerHTML() : sessionHTML();
+    renderDock();
+  }
+  function render() {
+    applyChrome();
+    renderTop();
+    renderTabs();
+    renderRoot();
+    if (!state.view) dropLayer();
   }
   const reducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -1543,8 +1499,8 @@
     if (!QURAN) return;
     const today = dayKey(new Date());
     if (lastTickDay && lastTickDay !== today && !state.view) {      // passage de minuit (ou retour le lendemain)
-      pickedDay = null;
-      rerenderHere();
+      picked = null;
+      rerenderRoot();
     }
     lastTickDay = today;
     if (!state.runningSince) {
@@ -1554,13 +1510,8 @@
     }
     const totals = liveTotals();
     const ts = todaySec(totals);
-    setClock($('#pill-clock'), runningElapsed());
-    if (!state.view && state.tab === 'home') patchHome(totals);
-    else if (!state.view && state.tab === 'stats') {
-      const m = Math.floor(runningElapsed() / 60);
-      if (m !== lastStatsMin && lastStatsMin !== -1) rerenderHere();
-      lastStatsMin = m;
-    }
+    document.querySelectorAll('.pill-clock').forEach((el) => setClock(el, runningElapsed()));
+    if (!state.view) patchHome(totals);
     const goalSec = state.goalMin * 60;
     if (prevTodaySec !== null && prevTodaySec < goalSec && ts >= goalSec) toast(t().goalDone);
     prevTodaySec = ts;
@@ -1594,12 +1545,8 @@
   }
 
   function afterRunChange() {
-    const slot = $('.run-slot');
-    if (slot) slot.innerHTML = runSlotHTML();
-    if (!state.view) {
-      if (state.tab === 'home') patchHome();
-      else if (state.tab === 'stats') rerenderHere();
-    }
+    renderRunSlots();
+    if (!state.view) patchHome();
     tick();
   }
 
@@ -1658,12 +1605,14 @@
     save();
     const s = surahOf(n);
     // mise à jour en place : la ligne ne saute pas et ne disparaît pas
-    const btn = $('#body [data-row="' + n + '"] .st');
+    const btn = bodyEl.querySelector('[data-row="' + n + '"] .st');
     if (btn) {
       btn.innerHTML = dotHTML(next || '');
       btn.setAttribute('aria-label', t().statusBtn(surahLabel(s), t().status[next || 'none']));
     }
-    setText($('#learned-sub'), t().surahsSub(learnedCount(), 114));
+    paintLearned();
+    const seg = state.view === 'reader' && state.reader.surah === n && textEl.querySelector('[data-action="set-status"][data-v="' + (next || 'none') + '"]');
+    if (seg) pressSeg(seg);
     if (fromList && cur === 'l' && !next) {
       toast(t().statusChanged(surahLabel(s), t().status.none), {
         actions: [{ label: t().undo, fn: () => {
@@ -1688,84 +1637,137 @@
       bodyEl.scrollTo({ top: 0, behavior: reducedMotion() || far ? 'auto' : 'smooth' });
       return;
     }
+    tabPos[state.tab] = query ? 0 : bodyEl.scrollTop;      // chaque onglet se retrouve où on l'a laissé
+    query = '';
+    picked = null;
     state.tab = id;
-    if (id === 'surahs') query = '';
-    pickedDay = null;
-    lastStatsMin = -1;
     save();
-    renderChrome();
-    renderBody();
-    bodyEl.scrollTop = 0;
+    renderTabs();
+    renderRoot();
+    bodyEl.scrollTop = tabPos[id] || 0;
+    renderTop();
   }
   function showSurahs(f) {
-    filter = f; query = ''; sortMode = 'mushaf';
-    if (state.tab === 'surahs') { renderBody(); bodyEl.scrollTop = 0; } else goTab('surahs');
+    filter = f; query = ''; sortMode = 'mushaf'; tabPos.surahs = 0;
+    if (state.tab === 'surahs') { renderRoot(); bodyEl.scrollTop = 0; } else goTab('surahs');
   }
 
-  /* avant d'ouvrir une vue : retenir où l'on était */
-  function leaveListOrReader() {
-    if (state.view === 'reader') { state.reader.verse = currentVerse(); readerPos = bodyEl.scrollTop; }
-    else if (!state.view) { listScroll = bodyEl.scrollTop; state.reader = null; readerPos = null; }
+  // ── La sourate glisse au-dessus de l'onglet ─────────────
+  let layerOn = false;                  // ouverte ; faux dès qu'elle commence à partir
+  let layerAt = 0;                      // première image affichée : un double-tap ne doit pas toucher un verset
+  let byKeyboard = false;               // ouverte au clavier : on rendra le focus à la ligne d'où l'on vient
+  let motion = null;                    // glissement en cours
+
+  /* arrête le glissement en cours ; renvoie où en est la vue, en pixels */
+  function stopSlide() {
+    if (!motion) return 0;
+    const at = new DOMMatrix(getComputedStyle(layerEl).transform).m41;
+    motion.onfinish = null;
+    motion.cancel();
+    motion = null;
+    return at;
+  }
+  /* translation de « from » à « to » pixels ; durée proportionnelle au chemin restant */
+  function slide(from, to, done) {
+    stopSlide();
+    layerEl.style.transform = '';
+    if (from === to || reducedMotion() || !layerEl.animate || document.hidden) { if (done) done(); return; }
+    const ms = Math.min(320, Math.max(160, Math.abs(to - from) / layerEl.clientWidth * 320));
+    const m = motion = layerEl.animate(
+      [{ transform: 'translateX(' + from + 'px)' }, { transform: 'translateX(' + to + 'px)' }],
+      { duration: ms, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' });
+    m.onfinish = () => { motion = null; if (done) done(); m.cancel(); };
+  }
+  function dropLayer() {
+    layerOn = false;
+    slide(0, 0);
+    layerEl.hidden = true;
+    textEl.textContent = '';
+    rootEl.inert = false;
+    syncWakeLock();
+  }
+
+  /* montre la sourate dans le mode demandé, placée par « place ». Elle entre en glissant si elle n'était
+     pas là ; passer de lire à réciter, ou à la sourate suivante, remplace simplement le texte. */
+  function showText(place, still) {
+    const opening = !layerOn;
+    if (opening) {
+      layerOn = true;
+      layerAt = Infinity;                                  // le second tap peut attendre la fin du rendu
+      requestAnimationFrame(() => { layerAt = Date.now(); });
+      const a = document.activeElement;
+      byKeyboard = hasFocus() && !a.matches('input');
+      if (hasFocus()) a.blur();                            // referme le clavier de la recherche
+      layerEl.hidden = false;
+      rootEl.inert = true;
+    }
+    renderLayer();
+    place();
+    layerTopEl.classList.toggle('scrolled', textEl.scrollTop > 4);
+    if (opening) slide(still ? 0 : layerEl.clientWidth, 0);
+    if ($('#toast')) placeToast();
+    if (opening) $('#sh-name').focus({ preventScroll: true });
+    syncWakeLock();
+  }
+  /* l'onglet est resté en place : on n'y rafraîchit que ce que la sourate a pu changer (signet, récitation, chrono) */
+  function refreshRoot() {
+    renderTop();
+    if (state.tab === 'home') rerenderRoot();
+  }
+  /* referme la sourate. « from » : où le doigt l'a déjà poussée (px, négatif vers la gauche) */
+  function closeText(from) {
+    if (!layerOn) return;
+    layerOn = false;
+    const n = state.view === 'reader' ? state.reader.surah : revSession.surah;
+    if (revSession && revComplete()) revSession = null;
+    state.view = null;
+    state.reader = null;
+    readPos = null;
+    panelOpen = false;
+    persistRev();
+    refreshRoot();
+    rootEl.inert = false;
+    slide(from || 0, (from < 0 ? -1 : 1) * layerEl.clientWidth, dropLayer);
+    if ($('#toast')) placeToast();
+    const row = byKeyboard && bodyEl.querySelector('[data-row="' + n + '"] .srow-main');
+    if (row) row.focus();
+    syncWakeLock();
   }
 
   function openReader(n, verse, flash) {
-    if (!state.view) leaveListOrReader();      // « sourate suivante » garde la position de la liste
-    const kb = hasFocus();
     state.view = 'reader';
     state.reader = { surah: n, verse: verse || 1 };
-    readerPos = null;
+    viewVerse = verse || 1;
+    readPos = null;
     panelOpen = false;
     save();
-    renderChrome();
-    renderBody();
-    bodyEl.scrollTop = 0;
-    viewVerse = state.reader.verse;
-    if (verse > 1) scrollToVerse(verse, flash);
-    if (kb) $('#sh-name').focus({ preventScroll: true });
+    showText(() => { textEl.scrollTop = 0; if (verse > 1) scrollToVerse(verse, flash); });
   }
 
-  /* flèche ou glissement : révision → lecteur (si elle en vient) → onglet */
-  function goBack() {
-    const kb = hasFocus();
-    panelOpen = false;
-    if (state.view === 'session') {
-      if (revSession && revComplete()) revSession = null;
-      persistRev();
-      if (state.reader) {
-        state.view = 'reader';
-        save();
-        renderChrome();
-        renderBody();
-        viewVerse = state.reader.verse;
-        if (readerPos !== null) bodyEl.scrollTop = readerPos; else scrollToVerse(viewVerse);
-        readerPos = null;
-        return;
-      }
-    }
-    const n = state.reader ? state.reader.surah : 0;
-    state.view = null;
-    state.reader = null;
-    save();
-    renderChrome();
-    renderBody();
-    if (state.tab !== 'surahs') { bodyEl.scrollTop = 0; return; }
-    const row = n && bodyEl.querySelector('[data-row="' + n + '"]');
-    if (listScroll !== null) bodyEl.scrollTop = listScroll;
-    else if (row) row.scrollIntoView({ block: 'center' });
-    listScroll = null;
-    if (kb && row) row.querySelector('.srow-main').focus({ preventScroll: true });
-  }
-
-  /* le lecteur devient révision : reprend celle en cours sur ce passage, sinon part du verset lu */
-  function reviewThis() {
+  /* lire → réciter : reprend la récitation en cours sur ce passage, sinon part du verset lu */
+  function recite() {
     const n = state.reader.surah;
     const at = currentVerse(), bm = state.bookmark;
     const from = at > 1 ? at : (bm && bm.surah === n ? bm.verse : (state.revCursor[n] || 1));
     const same = revPending() && revSession.surah === n && (from >= revSession.from && from <= revSession.to);
     const prev = !same && revSession ? revSession : null;
+    state.reader.verse = at;
+    readPos = textEl.scrollTop;
     if (!same) revSession = makeSession(n, from, true);
     enterSession(same && revDoneCount() > 1);
     if (prev) offerUndoRev(prev);
+  }
+  /* réciter → lire : même sourate, au verset où l'on en est ; rien récité, on retrouve exactement sa page */
+  function readHere() {
+    const n = revSession.surah;
+    const y = state.reader && state.reader.surah === n && revDoneCount() < 2 && textEl.scrollTop < 4 ? readPos : null;
+    const v = y === null ? currentVerse() : state.reader.verse;
+    state.view = 'reader';
+    state.reader = { surah: n, verse: v };
+    viewVerse = v;
+    panelOpen = false;
+    persistRev();
+    showText(() => { textEl.scrollTop = y || 0; if (y === null && v > 1) scrollToVerse(v); });
   }
 
   function restoreFocus(sel) {
@@ -1787,13 +1789,11 @@
 
   const ACTIONS = {
     'tab': (el) => goTab(el.dataset.tab),
-    'back': goBack,
+    'back': () => closeText(),
+    'mode': (el) => { if (el.dataset.v !== state.view) (state.view === 'reader' ? recite : readHere)(); },
+    'recite': recite,
     'toggle-run': toggleRun,
-    'panel': () => {
-      panelOpen = !panelOpen;
-      $('[data-action="panel"]').setAttribute('aria-expanded', String(panelOpen));
-      renderPanel();
-    },
+    'panel': () => { panelOpen = !panelOpen; renderPanel(); },
 
     // accueil
     'resume': () => { if (state.bookmark) openReader(state.bookmark.surah, state.bookmark.verse, true); },
@@ -1803,11 +1803,25 @@
       else showSurahs('p');
     },
     'go-surahs': () => showSurahs('all'),
+    'pick-bar': (el) => { const i = Number(el.dataset.i); picked = picked === i ? null : i; patchHome(); },
+    'chart-mode': (el) => { chartMode = el.dataset.v; picked = null; $('#past').textContent = ''; patchHome(); },
 
     // liste
     'cycle': (el) => cycleSurah(Number(el.dataset.n)),
-    'filter': (el) => { filter = el.dataset.f; renderBody(); },
-    'sort-next': () => { sortMode = { mushaf: 'length', length: 'status', status: 'mushaf' }[sortMode]; renderBody(); },
+    'filter': (el) => {
+      filter = el.dataset.f;
+      bodyEl.querySelectorAll('.flt[data-f]').forEach((b) => {
+        b.classList.toggle('on', b === el);
+        b.setAttribute('aria-pressed', String(b === el));
+      });
+      refreshList();
+    },
+    'sort-next': (el) => {
+      sortMode = { mushaf: 'length', length: 'status', status: 'mushaf' }[sortMode];
+      el.innerHTML = sortHTML();
+      el.setAttribute('aria-label', sortLabel());
+      refreshList();
+    },
     'clear-search': (el) => {
       query = '';
       const i = $('[data-input="search"]');
@@ -1818,7 +1832,7 @@
     },
     'open-surah': (el) => openReader(Number(el.dataset.n)),
 
-    // lecteur
+    // lire
     'mark-verse': (el) => {
       const n = state.reader.surah, v = Number(el.dataset.v), prev = state.bookmark;
       const move = (bm) => { state.bookmark = bm; save(); paintBookmark(); };
@@ -1833,14 +1847,14 @@
       toast(t().bmSet(surahLabel(surahOf(n)), v), { actions: [{ label: t().undo, fn: () => move(prev) }] });
     },
     'goto-bookmark': () => { if (state.bookmark) scrollToVerse(state.bookmark.verse, true); },
-    'set-status': (el) => { setSurahStatus(state.reader.surah, el.dataset.v === 'none' ? undefined : el.dataset.v, false); pressSeg(el); },
-    'review-this': reviewThis,
+    'set-status': (el) => { setSurahStatus(state.reader.surah, el.dataset.v === 'none' ? undefined : el.dataset.v, false); },
 
-    // révision
+    // réciter
     'draw': () => {
       if (justDone()) return;
       const prev = revSession;
       if (!drawSurah()) return;
+      state.reader = null;
       enterSession(false);
       offerUndoRev(prev);
     },
@@ -1856,34 +1870,24 @@
       enterSession(false);
       offerUndoRev(prev);
     },
-    'close-rev': () => { if (!justDone()) goBack(); },
+    'close-rev': () => { if (!justDone()) closeText(); },
     'reveal-verse': (el) => revealVerse(Number(el.dataset.v)),
     'reveal-next': () => revealVerse(nextMasked()),
     'reveal-all': () => {
       const s = surahOf(revSession.surah);
       keepPlace(() => {
         revSession.revealed = revSession.revealed.map(() => true);
-        document.querySelectorAll('#body .verse-seg.masked').forEach((seg) => unmask(seg, s));
+        textEl.querySelectorAll('.verse-seg.masked').forEach((seg) => unmask(seg, s));
       });
       completeRev();
       persistRev();
-      renderFoot();
+      renderDock();
     },
-
-    // statistiques
-    'pick-day': (el) => {
-      const i = Number(el.dataset.i);
-      pickedDay = pickedDay === i ? null : i;
-      document.querySelectorAll('.wday').forEach((b, k) => b.setAttribute('aria-pressed', String(pickedDay === k)));
-      setText($('#week-val'), weekValText(last7(liveTotals())));
-    },
-    'hist-mode': (el) => { histMode = el.dataset.v; pressSeg(el); $('#hist').innerHTML = histHTML(liveTotals()); },
 
     // apparence et réglages
     'theme': () => setTheme(state.theme === 'night' ? 'cream' : 'night'),
-    'set-theme': (el) => setTheme(el.dataset.v),
+    'set-theme': (el) => { pressSeg(el); setTheme(el.dataset.v); },
     'lang': () => setLang(isAr() ? 'fr' : 'ar'),
-    'set-lang': (el) => setLang(el.dataset.v),
     'goal-dec': () => setGoal(-GOAL_STEP),
     'goal-inc': () => setGoal(GOAL_STEP),
     'qs-dec': () => setTextLevel(qsLevel() - 1),
@@ -1899,6 +1903,7 @@
       const a = toastActs[Number(el.dataset.i)];
       closeToast();
       if (a) a.fn();
+      if (!state.view) refreshRoot();                      // annulé depuis l'accueil : ses lignes suivent
     },
     'dismiss-toast': closeToast,
     'retry': boot
@@ -1908,16 +1913,14 @@
     state.theme = v;
     save();
     applyChrome();
-    if (!state.view) renderTop();
-    const b = $('[data-action="set-theme"][data-v="' + v + '"]');
-    if (b) pressSeg(b);
+    renderTop();
   }
   function setLang(v) {
     state.lang = v;
     save();
-    applyChrome();
-    renderChrome();
-    rerenderHere();
+    const y = bodyEl.scrollTop;
+    render();
+    bodyEl.scrollTop = y;
   }
   function setGoal(d) {
     state.goalMin = Math.min(GOAL_MAX, Math.max(GOAL_MIN, state.goalMin + d));
@@ -1930,15 +1933,17 @@
     setQsLevel(lvl);
     if (qsLevel() === before) return;
     keepPlace(applyChrome);
-    readerPos = null;                         // position en pixels : plus valable à une autre taille
+    readPos = null;                           // position en pixels : plus valable à une autre taille
     save();
     const v = $('#qs-val');
     if (v) v.innerHTML = qsValHTML();
   }
+  /* même texte, autres couleurs : la page lue ne bouge pas */
+  function repaintText() { keepPlace(() => { textEl.innerHTML = state.view === 'reader' ? readerHTML() : sessionHTML(); }); }
   function setTajweed(on) {
     state.tajweed = on;
     save();
-    const show = () => { renderPanel(); rerenderHere(); };
+    const show = () => { if (state.view) { renderPanel(); repaintText(); } };
     if (!on || TAJ) { show(); return; }
     loadTajweed().then(() => { if (state.tajweed) show(); }).catch(() => {
       state.tajweed = false;
@@ -1953,6 +1958,8 @@
     const el = e.target.closest('[data-action]');
     const act = el && ACTIONS[el.dataset.action];
     if (!act) return;
+    // la sourate arrive ou s'en va : ses versets ne répondent pas encore, ou plus
+    if (layerEl.contains(el) && (!layerOn || Date.now() - layerAt < 350)) return;
     const refocus = focusSelector(el);
     act(el);
     restoreFocus(refocus);
@@ -1961,7 +1968,7 @@
   document.addEventListener('keydown', (e) => {
     const tg = e.target;
     if (e.key === 'Escape' && state.view) {
-      if (panelOpen) ACTIONS.panel(); else goBack();
+      if (panelOpen) ACTIONS.panel(); else closeText();
       return;
     }
     if (!tg || !tg.matches) return;
@@ -2031,11 +2038,15 @@
     state = Object.assign(loadState(), { tab: state.tab, view: state.view, reader: state.reader, rev: state.rev });
     applyChrome();
     renderTop();
-    if (!state.view) rerenderHere(); else paintBookmark();
+    rerenderRoot();
+    paintBookmark();
     tick();
   });
 
-  bodyEl.addEventListener('scroll', trackScroll, { passive: true });
+  bodyEl.addEventListener('scroll', () => topEl.classList.toggle('scrolled', bodyEl.scrollTop > 4), { passive: true });
+  textEl.addEventListener('scroll', trackText, { passive: true });
+  /* clavier refermé : iOS peut laisser la page décalée, or rien ne défile ici en dehors des écrans */
+  document.addEventListener('focusout', () => setTimeout(() => { if (!hasFocus()) window.scrollTo(0, 0); }, 80));
 
   /* rotation de l'écran : le texte se recompose, on reste sur le même verset */
   let lastWidth = window.innerWidth;
@@ -2047,34 +2058,58 @@
     if (viewVerse > (state.view === 'session' ? revSession.from : 1)) scrollToVerse(viewVerse);
   });
 
-  // ── Gestes : glisser pour revenir, pincer pour agrandir le texte ──
-  let swipe = null, pinch = null;
+  // ── Gestes sur la sourate : la pousser pour revenir, pincer pour agrandir le texte ──
+  let drag = null, pinch = null;
   const spread = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-  appEl.addEventListener('touchstart', (e) => {
-    swipe = pinch = null;
-    if (!state.view) return;
-    if (e.touches.length === 1 && !(e.target.closest && e.target.closest('input'))) {
-      swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
-    } else if (e.touches.length === 2) {
-      pinch = { d: spread(e), scale: state.quranScale };
+
+  layerEl.addEventListener('touchstart', (e) => {
+    endDrag(false);
+    pinch = null;
+    if (!layerOn) return;
+    if (e.touches.length === 2) pinch = { d: spread(e), scale: state.quranScale };
+    else if (e.touches.length === 1 && !e.target.closest('input')) {
+      drag = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp, on: false, d: 0, dir: 1, trail: [] };
     }
   }, { passive: true });
-  appEl.addEventListener('touchmove', (e) => {
-    if (!pinch || e.touches.length !== 2) return;
-    const scale = Math.min(2, Math.max(1, pinch.scale * spread(e) / pinch.d));
-    setTextLevel(Math.round((scale - 1) * (QS_LEVELS - 1) + 1));
-  }, { passive: true });
-  appEl.addEventListener('touchcancel', () => { swipe = pinch = null; }, { passive: true });
-  appEl.addEventListener('touchend', (e) => {
-    const s = swipe;
-    swipe = null;
-    if (!s || pinch || !state.view || !e.changedTouches.length) return;
-    const dx = e.changedTouches[0].clientX - s.x, dy = Math.abs(e.changedTouches[0].clientY - s.y);
-    // geste franchement horizontal uniquement (une diagonale en lisant ne ferme rien)
-    if (Date.now() - s.t > 700 || Math.abs(dx) < 70 || dy > 45 || Math.abs(dx) < 2.5 * dy) return;
-    // de gauche à droite dans les deux langues ; l'arabe accepte aussi le sens d'iOS en écriture droite-gauche
-    if (dx > 0 || isAr()) goBack();
-  }, { passive: true });
+
+  /* non passif : une fois le geste reconnu comme horizontal, le texte ne doit plus défiler */
+  layerEl.addEventListener('touchmove', (e) => {
+    if (pinch) {
+      if (e.touches.length !== 2) return;
+      const scale = Math.min(2, Math.max(1, pinch.scale * spread(e) / pinch.d));
+      setTextLevel(Math.round((scale - 1) * (QS_LEVELS - 1) + 1));
+      return;
+    }
+    if (!drag) return;
+    const x = e.touches[0].clientX, dx = x - drag.x, dy = e.touches[0].clientY - drag.y;
+    if (!drag.on) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      // franchement horizontal, de gauche à droite ; l'arabe accepte aussi le sens d'iOS en écriture droite-gauche.
+      // Un appui long d'abord : on sélectionne du texte, la vue ne bouge pas.
+      if (!e.cancelable || Math.abs(dx) < 1.5 * Math.abs(dy) || (dx < 0 && !isAr()) || e.timeStamp - drag.t > 450) { drag = null; return; }
+      drag.on = true;
+      drag.dir = dx < 0 ? -1 : 1;
+      drag.x = x - stopSlide();          // la vue part de là où elle est, même si elle n'a pas fini d'arriver
+      refreshRoot();
+    }
+    e.preventDefault();
+    drag.d = Math.max(0, (x - drag.x) * drag.dir);
+    drag.trail = drag.trail.filter((p) => e.timeStamp - p.t < 100).concat({ t: e.timeStamp, d: drag.d });
+    layerEl.style.transform = 'translateX(' + drag.d * drag.dir + 'px)';
+  }, { passive: false });
+
+  /* au lâcher : la vue s'en va si elle est poussée assez loin ou d'un geste vif, sinon elle reprend sa place */
+  function endDrag(mayLeave, now) {
+    const g = drag;
+    drag = null;
+    if (!g || !g.on) return;
+    const a = g.trail[0], z = g.trail[g.trail.length - 1];
+    const speed = a && now - z.t < 80 && z.t > a.t ? (z.d - a.d) / (z.t - a.t) : 0;      // px par ms
+    const leave = mayLeave && (speed > 0.35 || (g.d > layerEl.clientWidth * 0.35 && speed > -0.2));
+    if (leave) closeText(g.d * g.dir || g.dir); else slide(g.d * g.dir, 0);
+  }
+  layerEl.addEventListener('touchend', (e) => { if (!e.touches.length) { pinch = null; endDrag(true, e.timeStamp); } }, { passive: true });
+  layerEl.addEventListener('touchcancel', () => { pinch = null; endDrag(false); }, { passive: true });
 
   // ── Démarrage ───────────────────────────────────────────
   /* métadonnées de sourates (pas le texte coranique) : graphies corrigées */
@@ -2115,18 +2150,25 @@
         QURAN = prepareData(data);
         if (state.reader && !surahOf(state.reader.surah)) { state.reader = null; if (state.view === 'reader') state.view = null; }
         restoreRev();
-        renderChrome();
-        renderBody();
-        placeView();
+        renderTop();
+        renderTabs();
         if (state.view) {
-          const y = bodyEl.scrollTop;
-          font.then(() => { if (Math.abs(bodyEl.scrollTop - y) < 2) placeView(); });
-        }
+          // relancée sur une sourate : on l'affiche d'abord, l'onglet se prépare dessous
+          viewVerse = state.view === 'reader' ? state.reader.verse : revSession.from;
+          showText(placeView, true);
+          const y = textEl.scrollTop;
+          font.then(() => { if (state.view && Math.abs(textEl.scrollTop - y) < 2) placeView(); });
+          setTimeout(() => {
+            renderRoot();
+            const row = state.reader && bodyEl.querySelector('[data-row="' + state.reader.surah + '"]');
+            if (row) row.scrollIntoView({ block: 'center' });
+          }, 0);
+        } else renderRoot();
         lastTickDay = dayKey(new Date());
         tick();
         checkStaleRun();
         if (state.tajweed) {
-          loadTajweed().then(() => { if (state.view || state.tab === 'settings') rerenderHere(); }).catch(() => {});
+          loadTajweed().then(() => { if (state.view) repaintText(); }).catch(() => {});
         }
       })
       .catch(() => {

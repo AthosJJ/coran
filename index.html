@@ -32,7 +32,7 @@
   <link rel="preload" href="fonts/IBMPlexSansArabic-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/UthmanicHafs.woff2" as="font" type="font/woff2" crossorigin>
   <script>
-    /* thème et langue posés avant le premier affichage : aucun éclair au démarrage */
+    /* thème, langue et mode « installée » posés avant le premier affichage : aucun éclair au démarrage */
     (function (root) {
       var s = {};
       try { s = JSON.parse(localStorage.getItem('wird:v1')) || {}; } catch (e) { /* premier lancement */ }
@@ -40,28 +40,38 @@
       root.dataset.theme = s.theme === 'cream' ? 'cream' : 'night';
       root.lang = ar ? 'ar' : 'fr';
       root.dir = ar ? 'rtl' : 'ltr';
+      if (navigator.standalone) root.dataset.app = ''; // iPhone, écran d'accueil : la hauteur s'y calcule autrement (css/app.css)
     })(document.documentElement);
   </script>
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
   <div class="app" id="app">
-    <header class="topbar root" id="topbar"></header>
-    <div class="panel" id="panel" hidden></div>
+    <!-- les trois onglets -->
+    <div class="root" id="root">
+      <header class="topbar" id="topbar"></header>
+      <main class="body" id="body">
+        <div class="splash">
+          <svg width="81" height="81" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.8" aria-hidden="true">
+            <rect x="5.5" y="5.5" width="13" height="13"></rect>
+            <rect x="5.5" y="5.5" width="13" height="13" transform="rotate(45 12 12)"></rect>
+            <circle cx="12" cy="12" r="2.4"></circle>
+          </svg>
+          <p>وِرد</p>
+        </div>
+      </main>
+      <div class="toast-slot" id="toast-slot"></div>
+      <nav class="tabbar" id="tabbar"></nav>
+    </div>
 
-    <main class="body" id="body">
-      <div class="splash">
-        <svg width="81" height="81" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.8" aria-hidden="true">
-          <rect x="5.5" y="5.5" width="13" height="13"></rect>
-          <rect x="5.5" y="5.5" width="13" height="13" transform="rotate(45 12 12)"></rect>
-          <circle cx="12" cy="12" r="2.4"></circle>
-        </svg>
-        <p>وِرد</p>
-      </div>
-    </main>
+    <!-- la sourate ouverte : glisse au-dessus de l'onglet, qui reste en place dessous -->
+    <section class="layer" id="layer" aria-labelledby="sh-name" hidden>
+      <header class="topbar" id="layer-top"></header>
+      <div class="panel" id="panel" hidden></div>
+      <div class="body" id="text"></div>
+      <footer class="dock" id="dock" hidden></footer>
+    </section>
 
-    <div class="toast-slot" id="toast-slot"></div>
-    <footer class="foot" id="foot"></footer>
     <div id="sr-status" class="sr-only" role="status" aria-live="polite"></div>
   </div>
 
