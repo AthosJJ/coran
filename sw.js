@@ -1,7 +1,7 @@
 /* وِرد — service worker : application entièrement hors ligne.
    Pré-cache de la coquille, des données coraniques, des polices et des icônes.
    Publier une mise à jour = incrémenter VERSION (et APP_VERSION dans js/app.js). */
-const VERSION = 'wird-v8';
+const VERSION = 'wird-v9';
 
 const ASSETS = [
   './',
@@ -11,6 +11,7 @@ const ASSETS = [
   './js/app.js',
   './data/quran.json',
   './data/tajweed.json',
+  './data/words.json',
   './fonts/UthmanicHafs.woff2',
   './fonts/ReemKufi.woff2',
   './fonts/IBMPlexSansArabic-Light.woff2',
@@ -33,10 +34,11 @@ self.addEventListener('install', (event) => {
   );
 });
 
+/* seules les anciennes versions de l'app s'en vont : « wird-audio », les versets écoutés, est à l'utilisateur */
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('wird-v') && k !== VERSION).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

@@ -6,20 +6,27 @@
    - par-dessus, la sourate ouverte : une seule vue et deux modes, lire (view « reader »)
      ou réciter de mémoire, texte masqué (view « session »).
    La sourate glisse au-dessus de l'onglet, qui reste en place dessous. On la referme par la flèche
-   ou en la poussant du doigt de gauche à droite, et l'onglet est tel qu'on l'avait laissé. */
+   ou en la poussant du doigt de gauche à droite, et l'onglet est tel qu'on l'avait laissé.
+
+   Tout fonctionne hors ligne, sauf une chose : la première écoute d'un verset le télécharge. */
 (function () {
   'use strict';
 
   // ── Constantes ──────────────────────────────────────────
   const KEY = 'wird:v1';
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.0';
   const TABS = ['home', 'surahs', 'settings'];
   const GOAL_MIN = 5, GOAL_MAX = 120, GOAL_STEP = 5;
   const THEME_COLOR = { night: '#0B1413', cream: '#F6EFE0' };
   const MIN_SESSION_SEC = 10;          // en dessous : tap accidentel, rien n'est enregistré
   const MAX_RUN_SEC = 3 * 3600;        // au-delà : chrono sans doute oublié, on demande
+  const GLANCE_SEC = 30;               // sourate ouverte moins longtemps : un coup d'œil, pas une lecture
+  const IDLE_MS = 15 * 60000;          // sans un geste pendant ce temps : le téléphone est posé
+  const REMIND_MS = 30 * 86400000;     // rappel de sauvegarde
   const PASSAGE = 20;                  // révision des longues sourates par passages de 20 versets
   const LONG_SURAH = 40;
+  const AUDIO_URL = 'https://everyayah.com/data/Husary_64kbps/';
+  const AUDIO_CACHE = 'wird-audio';    // versets écoutés ; sans numéro de version : une mise à jour ne les efface pas
   const NBSP = '\u00A0';
 
   // ── Accords (العدد والمعدود / pluriels français) ────────
@@ -65,10 +72,12 @@
       start: 'ابدأ القراءة', stop: 'إيقاف',
       recordingSR: 'بدأ تسجيل القراءة',
       chronoStart: 'تشغيل المؤقّت', pillLabel: 'القراءة جارية، اضغط للإيقاف',
+      autoTold: 'المؤقّت يعمل وحده ما دامت السورة مفتوحة',
       resumeCap: 'متابعة القراءة',
       memoCap: 'متابعة الحفظ', memoCount: (n) => arCount(n, 'surah') + ' قيد الحفظ',
       revCap: 'المراجعة', revResumeCap: 'متابعة المراجعة',
       startCap: 'ابدأ الحفظ', startSub: 'اختر سورة من القائمة',
+      remindNever: 'لا نسخة احتياطية حتى الآن', remindLater: 'لاحقًا',
       ofN: (i, n) => arNum(i) + ' من ' + arNum(n),
       verseN: (v) => 'الآية ' + arNum(v),
       undo: 'تراجع',
@@ -82,20 +91,26 @@
       statusSeg: { l: 'محفوظة', p: 'قيد الحفظ', none: 'لم تبدأ' },
       statusLegend: 'اضغط الدائرة بجانب السورة لتغيير حالتها:',
       versesCount: (n) => arNum(n) + ' ' + ar(n, 'verse'),
+      someOf: (a, b) => arNum(a) + ' من ' + arNum(b) + ' ' + ar(b, 'verse'),
       meccan: 'مكية', medinan: 'مدنية',
       statusBtn: (name, st) => 'حالة سورة ' + name + ': ' + st,
       statusChanged: (name, st) => name + ': ' + st,
       openSurah: (name) => 'افتح سورة ' + name,
       emptyCat: 'لا سور هنا بعد. في قائمة «الكل» اضغط الدائرة بجانب السورة: مرة = قيد الحفظ، مرتين = محفوظة.',
       noResults: 'لا نتائج لهذا البحث',
-      readerHint: 'اضغط على آية لتضع العلامة عندها',
-      bmSet: (name, v) => 'العلامة: ' + name + '، الآية ' + arNum(v),
-      bmHere: 'العلامة موضوعة هنا', bmRemove: 'إزالة', bmRemoved: 'أُزيلت العلامة',
+      readerHint: 'اضغط على كلمة لسماعها أو لوضع العلامة',
+      bmBtn: 'علامة', bmOff: 'إزالة العلامة', closePick: 'إغلاق',
+      bmSet: (name, v) => 'العلامة: ' + name + '، الآية ' + arNum(v), bmRemoved: 'أُزيلت العلامة',
+      listenWord: 'استماع للكلمة', listenVerse: 'استماع للآية', listenStop: 'إيقاف', listenLoad: 'جارٍ التحميل…',
+      soundFail: 'تعذّر تحميل الآية: يلزم الاتصال بالإنترنت عند أول استماع',
+      soundMute: 'لم يبدأ الصوت. أغلق التطبيق تمامًا ثم افتحه من جديد، وإن تكرّر ذلك فحدّث نظام الهاتف.',
+      knownHere: 'محفوظ إلى هنا', knownOff: 'إزالة حدّ الحفظ', knownRemoved: 'أُزيل حدّ الحفظ',
+      knownTo: (v) => 'محفوظة إلى الآية ' + arNum(v),
       gotoLabel: 'الانتقال إلى آية', gotoPh: 'رقم',
       gotoBm: (v) => 'إلى العلامة، الآية ' + arNum(v),
       nextSurah: 'السورة التالية',
       statusRow: 'حالة السورة',
-      poolCount: (n) => arCount(n, 'surahL'),
+      poolCount: (n) => arCount(n, 'surah') + ' للمراجعة',
       passage: (a, b) => 'الآيات ' + arNum(a) + '–' + arNum(b),
       revHint: 'اتلُ ما بعدها من حفظك، ثم اكشفه',
       revealNext: (n) => 'اكشف الآية ' + arNum(n),
@@ -127,6 +142,8 @@
       importBtn: 'استيراد نسخة', importOk: 'تم الاستيراد', importBad: 'ملف غير صالح',
       importConfirm: (n, l, d) => 'استبدال بياناتك الحالية بهذه النسخة' + (d ? ' (' + d + ')' : '') + '؟\n' +
         (n ? arCount(n, 'session') : 'لا جلسات') + '، ' + (l ? arCount(l, 'surahL') : 'لا سور محفوظة'),
+      soundsRow: 'التلاوات المحفوظة', soundsNote: (n, mb) => arNum(n) + ' ' + ar(n, 'verse') + '، ' + arNum(mb) + NBSP + 'م.ب',
+      soundsGone: 'مُسحت التلاوات من الهاتف',
       resetBtn: 'إعادة تعيين البيانات', resetAct: 'مسح', resetSure: 'تأكيد',
       resetNote: 'يمسح الجلسات وحالات السور والعلامة والمراجعات. تبقى الإعدادات والجلسة الجارية.',
       resetConfirm: 'اضغط «تأكيد» لمسح كل شيء.',
@@ -138,7 +155,8 @@
       updateReady: 'إصدار جديد جاهز', updateBtn: 'تحديث',
       versionRow: 'الإصدار',
       noStorage: 'التخزين غير متاح: لن تُحفظ بياناتك',
-      attribution: 'نص المصحف: مشروع تنزيل (رواية حفص عن عاصم)، الخط: مجمع الملك فهد لطباعة المصحف الشريف',
+      attribution: 'نص المصحف: مشروع تنزيل (رواية حفص عن عاصم)، الخط: مجمع الملك فهد لطباعة المصحف الشريف، ' +
+        'التلاوة: الشيخ محمود خليل الحصري من موقع EveryAyah.com، مواقيت الكلمات: بالاعتماد على quran-align (CC BY 4.0)',
       durS: (s) => arNum(s) + NBSP + 'ث',
       durHM: (h, m) => h > 0 ? arNum(h) + NBSP + 'س' + (m ? NBSP + arNum(m) + NBSP + 'د' : '') : arNum(m) + NBSP + 'د'
     },
@@ -158,10 +176,12 @@
       start: 'Commencer', stop: 'Arrêter',
       recordingSR: 'Chrono démarré',
       chronoStart: 'Démarrer le chrono', pillLabel: 'Chrono en cours, touche pour arrêter',
+      autoTold: 'Le chrono tourne tout seul pendant que tu lis',
       resumeCap: 'Reprendre la lecture',
       memoCap: 'Continuer à mémoriser', memoCount: (n) => n + ' ' + fr(n, 'sourate', 'sourates') + ' en cours',
       revCap: 'Réviser', revResumeCap: 'Reprendre la révision',
       startCap: 'Commencer à mémoriser', startSub: 'Choisis une sourate',
+      remindNever: 'Aucune sauvegarde pour l’instant', remindLater: 'Plus tard',
       ofN: (i, n) => i + ' sur ' + n,
       verseN: (v) => 'verset ' + v,
       undo: 'Annuler',
@@ -175,20 +195,26 @@
       statusSeg: { l: 'Mémorisée', p: 'En cours', none: 'À apprendre' },
       statusLegend: 'Touche le cercle d’une sourate pour changer son état' + NBSP + ':',
       versesCount: (n) => n + NBSP + fr(n, 'verset', 'versets'),
+      someOf: (a, b) => a + ' sur ' + b + NBSP + 'versets',
       meccan: 'mecquoise', medinan: 'médinoise',
       statusBtn: (name, st) => 'État de la sourate ' + name + NBSP + ': ' + st,
       statusChanged: (name, st) => name + NBSP + ': ' + st,
       openSurah: (name) => 'Ouvrir la sourate ' + name,
       emptyCat: 'Aucune sourate ici pour l’instant. Dans «' + NBSP + 'Toutes' + NBSP + '», touche le cercle d’une sourate' + NBSP + ': une fois = en cours, deux fois = mémorisée.',
       noResults: 'Aucun résultat pour cette recherche',
-      readerHint: 'Touche un verset pour y poser ton signet',
-      bmSet: (name, v) => 'Signet' + NBSP + ': ' + name + ' · verset ' + v,
-      bmHere: 'Ton signet est ici', bmRemove: 'Retirer', bmRemoved: 'Signet retiré',
+      readerHint: 'Touche un mot pour l’écouter ou poser ton signet',
+      bmBtn: 'Signet', bmOff: 'Retirer le signet', closePick: 'Fermer',
+      bmSet: (name, v) => 'Signet' + NBSP + ': ' + name + ' · verset ' + v, bmRemoved: 'Signet retiré',
+      listenWord: 'Écouter le mot', listenVerse: 'Écouter le verset', listenStop: 'Arrêter', listenLoad: 'Chargement…',
+      soundFail: 'Verset non chargé' + NBSP + ': il faut Internet la première fois que tu l’écoutes',
+      soundMute: 'Le son n’a pas démarré. Ferme complètement l’app et rouvre-la' + NBSP + '; si ça continue, mets ton téléphone à jour.',
+      knownHere: 'Mémorisé jusqu’ici', knownOff: 'Retirer le repère', knownRemoved: 'Repère retiré',
+      knownTo: (v) => 'mémorisée jusqu’au verset ' + v,
       gotoLabel: 'Aller au verset', gotoPh: 'N°',
       gotoBm: (v) => 'Au signet · verset ' + v,
       nextSurah: 'Sourate suivante',
       statusRow: 'État de la sourate',
-      poolCount: (n) => n + ' ' + fr(n, 'sourate mémorisée', 'sourates mémorisées'),
+      poolCount: (n) => n + ' ' + fr(n, 'sourate', 'sourates') + ' à réviser',
       passage: (a, b) => 'versets ' + a + '–' + b,
       revHint: 'Récite la suite de mémoire, puis révèle-la',
       revealNext: (n) => 'Révéler le verset ' + n,
@@ -220,6 +246,8 @@
       importBtn: 'Importer une sauvegarde', importOk: 'Sauvegarde importée', importBad: 'Fichier invalide',
       importConfirm: (n, l, d) => 'Remplacer tes données actuelles par cette sauvegarde' + (d ? ' du ' + d : '') + NBSP + '?\n' +
         n + ' ' + fr(n, 'séance', 'séances') + ' · ' + l + ' ' + fr(l, 'sourate mémorisée', 'sourates mémorisées'),
+      soundsRow: 'Récitations gardées', soundsNote: (n, mb) => n + NBSP + fr(n, 'verset', 'versets') + ' · ' + mb + NBSP + 'Mo',
+      soundsGone: 'Récitations effacées du téléphone',
       resetBtn: 'Réinitialiser les données', resetAct: 'Effacer', resetSure: 'Confirmer',
       resetNote: 'Efface séances, états des sourates, signet et révisions. Les réglages et la séance en cours restent.',
       resetConfirm: 'Touche «' + NBSP + 'Confirmer' + NBSP + '» pour tout effacer.',
@@ -231,7 +259,8 @@
       updateReady: 'Nouvelle version prête', updateBtn: 'Actualiser',
       versionRow: 'Version',
       noStorage: 'Stockage indisponible' + NBSP + ': tes données ne seront pas conservées',
-      attribution: 'Texte du Mushaf' + NBSP + ': projet Tanzil (riwāya Ḥafṣ ʿan ʿĀṣim) · Police' + NBSP + ': Complexe du Roi Fahd (KFGQPC)',
+      attribution: 'Texte du Mushaf' + NBSP + ': projet Tanzil (riwāya Ḥafṣ ʿan ʿĀṣim) · Police' + NBSP + ': Complexe du Roi Fahd (KFGQPC) · ' +
+        'Récitation' + NBSP + ': Mahmoud Khalil Al-Husary, par EveryAyah.com · Repères des mots' + NBSP + ': d’après quran-align (CC BY 4.0)',
       durS: (s) => s + NBSP + 's',
       durHM: (h, m) => h > 0 ? h + NBSP + 'h' + (m ? NBSP + m + NBSP + 'min' : '') : m + NBSP + 'min'
     }
@@ -245,7 +274,8 @@
   function freshState() {
     return {
       statuses: {},        // n -> 'l' (محفوظة) | 'p' (قيد الحفظ)
-      sessions: [],        // { d: 'YYYY-MM-DD', t: epoch_ms, s: secondes }
+      known: {},           // n -> dernier verset su par cœur d'une sourate en cours de mémorisation
+      sessions: [],        // { d: 'YYYY-MM-DD', t: epoch_ms, s: secondes, a: 1 si le chrono était automatique }
       lastReviewed: {},    // n -> epoch_ms de la dernière révision terminée
       revCursor: {},       // n -> premier verset du prochain passage (longues sourates)
       bookmark: null,      // { surah, verse } signet de reprise
@@ -258,12 +288,17 @@
       tab: 'home',
       view: null,          // null (onglets) | 'reader' | 'session'
       runningSince: null,  // epoch_ms si une séance est en cours
+      runAuto: false,      // lancée toute seule à l'ouverture d'une sourate : elle s'arrête avec elle
+      autoTold: false,     // le chrono automatique a été expliqué une fois
+      seenAt: 0,           // dernier enregistrement : fin retenue si l'app a été fermée d'un coup
       reader: null,        // { surah, verse } sourate ouverte (survit à une relance)
       rev: null,           // révision en cours, même si on en est sorti
-      lastExport: 0
+      lastExport: 0,
+      remindAt: 0          // prochain rappel de sauvegarde
     };
   }
 
+  let lastRaw = null;        // état tel que cette fenêtre l'a lu ou écrit en dernier (avant loadState, qui s'en sert)
   let state = loadState();
   let QURAN = null;          // { bismillah, surahs: [{n,name,tr,fr,medinan,verses}] }
   let TAJ = null;            // { groups: [classe par règle], spans: {'s:v': [[a,b,r],…]} }
@@ -291,10 +326,11 @@
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
+        lastRaw = raw;
         const old = JSON.parse(raw);
         const s = Object.assign(base, old);
         // une donnée abîmée ne doit jamais empêcher l'app de démarrer
-        for (const k of ['statuses', 'lastReviewed', 'revCursor']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
+        for (const k of ['statuses', 'known', 'lastReviewed', 'revCursor']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
         if (!Array.isArray(s.sessions)) s.sessions = [];
         if (!STR[s.lang]) s.lang = defaultLang();
         if (!THEME_COLOR[s.theme]) s.theme = 'night';
@@ -312,7 +348,12 @@
     return base;
   }
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    state.seenAt = Date.now();
+    try {
+      const raw = JSON.stringify(state);
+      localStorage.setItem(KEY, raw);
+      lastRaw = raw;
+    }
     catch (e) {
       if (!storageWarned) { storageWarned = true; setTimeout(() => toast(t().noStorage, { duration: 8000 }), 0); }
     }
@@ -467,7 +508,7 @@
   /* totaux enregistrés + part de la session en cours, jour par jour */
   function liveTotals() {
     const m = dayTotals();
-    if (state.runningSince) {
+    if (state.runningSince && !glance()) {
       for (const p of splitByDay(state.runningSince, Date.now())) m[p.d] = (m[p.d] || 0) + p.s;
     }
     return m;
@@ -475,10 +516,13 @@
   function runningElapsed() {
     return state.runningSince ? Math.max(0, Math.floor((Date.now() - state.runningSince) / 1000)) : 0;
   }
+  /* lancée à la main depuis l'accueil ; l'automatique, elle, reste dans la sourate ouverte */
+  const manualRun = () => !!state.runningSince && !state.runAuto;
+  const glance = () => state.runAuto && !autoSec && runningElapsed() < GLANCE_SEC;
   function todaySec(totals) { return totals[dayKey(new Date())] || 0; }
   function streakOf(totals) {
     let d = new Date(), n = 0;
-    const todayActive = (totals[dayKey(d)] || 0) > 0 || !!state.runningSince;
+    const todayActive = (totals[dayKey(d)] || 0) > 0 || manualRun();
     if (todayActive) n = 1;
     d = addDays(d, -1);
     if (!todayActive && !((totals[dayKey(d)] || 0) > 0)) return 0;
@@ -532,18 +576,17 @@
     return tajLoading;
   }
 
-  /* HTML d'un verset, coloré si le tajwid est actif et les données chargées */
-  function verseHTML(surah, verseNum, text) {
-    if (!state.tajweed || !TAJ) return esc(text);
-    const ann = TAJ.spans[surah + ':' + verseNum];
-    if (!ann) return esc(text);
-    let out = '', pos = 0;
-    for (const sp of ann) {
-      if (sp[0] > pos) out += esc(text.slice(pos, sp[0]));
-      out += '<i class="tj-' + TAJ.groups[sp[2]] + '">' + esc(text.slice(sp[0], sp[1])) + '</i>';
-      pos = sp[1];
+  /* HTML d'un verset (ou de sa partie [from, to[), coloré si le tajwid est actif et les données chargées */
+  function verseHTML(surah, verseNum, text, from, to) {
+    const end = to === undefined ? text.length : to;
+    let out = '', pos = from || 0;
+    for (const sp of (state.tajweed && TAJ && TAJ.spans[surah + ':' + verseNum]) || []) {
+      const a = Math.max(sp[0], pos), b = Math.min(sp[1], end);
+      if (a >= b) continue;
+      out += esc(text.slice(pos, a)) + '<i class="tj-' + TAJ.groups[sp[2]] + '">' + esc(text.slice(a, b)) + '</i>';
+      pos = b;
     }
-    return out + esc(text.slice(pos));
+    return out + esc(text.slice(pos, end));
   }
   function bismillahHTML() {
     // la basmala est le verset 1:1 : on réutilise ses annotations
@@ -563,6 +606,8 @@
   const BACK_SVG = icon('<path d="M9 5l7 7-7 7"></path>', 24, 'chev');
   const SORT_SVG = icon('<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5"></path>', 15);
   const STOP_SVG = '<svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor"></rect></svg>';
+  const MARK_SVG = icon('<path d="M7 4h10v16l-5-4.2L7 20z"></path>', 19);
+  const SOUND_SVG = icon('<path d="M4 9.7v4.6h3.4L12 18.2V5.8L7.4 9.7z"></path><path d="M15.4 9.2a4 4 0 0 1 0 5.6M18 6.8a7.6 7.6 0 0 1 0 10.4"></path>', 19);
   const TIMER_SVG = icon('<circle cx="12" cy="13.5" r="7.5"></circle><path d="M12 9.5v4l2.6 1.6M9.5 2.8h5"></path>', 22);
   const TAB_ICONS = {
     home: icon('<path d="M5 20v-7.5C5 8 8 5 12 5s7 3 7 7.5V20"></path><path d="M3 20h18"></path><path d="M12 5V3.5"></path>', 23),
@@ -581,7 +626,7 @@
   const goalWidth = (today) => Math.round(Math.min(1, today / (state.goalMin * 60)) * 1000) / 10 + '%';
 
   function ringLabel(today) {
-    const run = runningElapsed();
+    const run = manualRun() ? runningElapsed() : 0;
     // une séance d'une minute au moins, et ce n'est pas la première du jour : on précise sa part
     if (run >= 60 && today - run >= 60) return { text: t().sessionLbl(fmtDur(run)), ok: false };
     if (!run && Date.now() < savedUntil) return { text: savedText, ok: true };
@@ -594,6 +639,8 @@
       '<span class="row-main">' + esc(main) + '</span></span>' + CHEV_SVG + '</button>';
   }
   const withStatus = (st) => QURAN.surahs.filter((s) => state.statuses[s.n] === st);
+  /* « Al-Baqara · verset 41 » : là où reprend la mémorisation, si un repère est posé */
+  const memoAt = (s) => surahLabel(s) + (state.known[s.n] ? SEP() + t().verseN(state.known[s.n] + 1) : '');
   const revPending = () => !!revSession && !revComplete();
 
   /* lire, mémoriser, réviser : chaque suite possible est à un tap */
@@ -602,17 +649,30 @@
     const bm = state.bookmark;
     if (bm && surahOf(bm.surah)) out.push(rowHTML('resume', t().resumeCap, surahLabel(surahOf(bm.surah)) + SEP() + t().verseN(bm.verse)));
     const prog = withStatus('p'), pool = revPool();
-    if (prog.length) out.push(rowHTML('memorize', t().memoCap, prog.length < 3 ? prog.map(surahLabel).join(SEP()) : t().memoCount(prog.length)));
+    if (prog.length) out.push(rowHTML('memorize', t().memoCap, prog.length === 1 ? memoAt(prog[0]) : prog.length === 2 ? prog.map(surahLabel).join(SEP()) : t().memoCount(prog.length)));
     if (revPending()) out.push(rowHTML('resume-rev', t().revResumeCap, surahLabel(surahOf(revSession.surah)) + SEP() + t().ofN(revDoneCount(), revSession.revealed.length)));
     else if (pool.length) out.push(rowHTML('draw', t().revCap, t().poolCount(pool.length)));
     if (!prog.length && !pool.length) out.push(rowHTML('go-surahs', t().startCap, t().startSub));
+    if (remindDue()) {
+      out.push('<div class="row"><button class="row-txt" data-action="export-data"><span class="cap">' +
+        (state.lastExport ? t().lastExport(dayMonth(new Date(state.lastExport))) : t().remindNever) + '</span><span class="row-main">' + t().exportBtn + '</span></button>' +
+        '<button class="link" data-action="remind-later">' + t().remindLater + '</button></div>');
+    }
     return out.join('');
+  }
+
+  /* rappel discret, en dernière ligne : un mois sans sauvegarde, et quelque chose à perdre */
+  const remindDue = () => Date.now() > state.remindAt && (state.sessions.length > 0 || Object.keys(state.statuses).length > 0);
+  function initRemind() {
+    if (state.remindAt > 0) return;
+    const first = state.sessions[0];
+    state.remindAt = (state.lastExport || (first && first.t) || Date.now()) + REMIND_MS;
   }
 
   function homeHTML() {
     const totals = liveTotals();
     const today = todaySec(totals);
-    const running = !!state.runningSince;
+    const running = manualRun();
     const lbl = ringLabel(today);
     return '<section class="home' + (running ? ' running' : '') + '" id="home">' +
       '<h1 class="sr-only">' + t().tabs.home + '</h1>' +
@@ -643,7 +703,7 @@
     if (!home) return;
     totals = totals || liveTotals();
     const today = todaySec(totals);
-    const running = !!state.runningSince;
+    const running = manualRun();
     home.classList.toggle('running', running);
     const clock = $('#clock');
     setClock(clock, today);
@@ -731,15 +791,16 @@
   // ── Liste des sourates ──────────────────────────────────
   const dotHTML = (st) => '<span class="dot ' + (st || '') + '">' + (st === 'l' ? CHECK_SVG : '') + '</span>';
 
+  const rowMeta = (s) => (isAr() || sameNames(s) ? '' : s.fr + ' · ') +
+    (partial(s.n) ? t().someOf(partial(s.n), s.verses.length) : t().versesCount(s.verses.length));
   function surahRowHTML(s) {
     const st = state.statuses[s.n] || '';
-    const meta = (isAr() || sameNames(s) ? '' : esc(s.fr) + ' · ') + t().versesCount(s.verses.length);
     return '<div class="srow" data-row="' + s.n + '">' +
       '<div class="srow-n" data-action="open-surah" data-n="' + s.n + '" aria-hidden="true">' + num(s.n) + '</div>' +
       '<div class="srow-main" data-action="open-surah" data-n="' + s.n + '" role="button" tabindex="0" aria-label="' + esc(t().openSurah(surahLabel(s))) + '">' +
         '<span class="srow-name">' + esc(surahLabel(s)) + '</span>' +
         (isAr() ? '<span></span>' : '<span class="srow-ar" lang="ar" dir="rtl">' + esc(s.name) + '</span>') +
-        '<span class="srow-meta">' + meta + '</span>' +
+        '<span class="srow-meta">' + esc(rowMeta(s)) + '</span>' +
       '</div>' +
       '<button class="st" data-action="cycle" data-n="' + s.n + '" aria-label="' +
         esc(t().statusBtn(surahLabel(s), t().status[st || 'none'])) + '">' + dotHTML(st) + '</button>' +
@@ -814,8 +875,8 @@
   function paintLearned() {
     const sub = $('#learned-sub'), bar = $('#learned-bar');
     if (!sub) return;
-    const count = (arr) => arr.reduce((a, s) => a + s.verses.length, 0);
-    const part = count(withStatus('l')) / count(QURAN.surahs) * 100;
+    const count = (of) => QURAN.surahs.reduce((a, s) => a + of(s), 0);
+    const part = count((s) => knownTo(s.n)) / count((s) => s.verses.length) * 100;
     setText(sub, t().surahsSub(learnedCount(), 114) + (part ? SEP() + t().ofMushaf(Math.max(1, Math.round(part))) : ''));
     bar.hidden = !part;
     bar.firstChild.style.width = part.toFixed(2) + '%';
@@ -833,12 +894,12 @@
   function readerHTML() {
     const s = surahOf(state.reader.surah);
     const bm = state.bookmark;
-    const st = state.statuses[s.n] || 'none';
+    const st = state.statuses[s.n] || 'none', known = partial(s.n);
     const segs = s.verses.map((v, i) => {
       const n = i + 1;
       const marked = bm && bm.surah === s.n && bm.verse === n;
-      return '<span class="verse-seg' + (marked ? ' bookmarked' : '') + '" data-action="mark-verse" data-v="' + n + '" role="button" tabindex="0"' +
-        (marked ? ' aria-current="true"' : '') + '>' + verseHTML(s.n, n, v) + verseNumHTML(n) + '</span>';
+      return '<span class="verse-seg' + (marked ? ' bookmarked' : '') + (n <= known ? ' known' : '') + '" data-action="pick-word" data-v="' + n + '" role="button" tabindex="0"' +
+        (marked ? ' aria-current="true"' : '') + '>' + verseBody(s.n, n) + verseNumHTML(n) + '</span>';
     }).join(' ');
     const next = s.n < 114 ? surahOf(s.n + 1) : null;
     const facts = t().versesCount(s.verses.length) + SEP() + (s.medinan ? t().medinan : t().meccan);
@@ -847,7 +908,7 @@
       bismHTML(s) +
       '<p class="reader-text" lang="ar" dir="rtl">' + segs + '</p>' +
       '<div class="reader-end">' +
-        '<span class="cap" id="st-lbl">' + t().statusRow + '</span>' +
+        '<span class="cap" id="st-lbl">' + statusCap(s.n) + '</span>' +
         segHTML('set-status', ['none', 'p', 'l'].map((v) => ({ v: v, label: t().statusSeg[v], on: st === v })), ' aria-labelledby="st-lbl"', 'wide') +
         '<button class="btn" data-action="recite">' + t().reciteLong + '</button>' +
         (next ? '<button class="btn quiet" data-action="open-surah" data-n="' + next.n + '"><span>' +
@@ -855,11 +916,12 @@
       '</div>' +
     '</section>';
   }
-  /* sous le titre : aller au signet s'il est dans cette sourate, sinon expliquer comment en poser un */
+  const statusCap = (n) => t().statusRow + (partial(n) ? SEP() + t().knownTo(partial(n)) : '');
+  /* sous le titre : aller au signet s'il est dans cette sourate, sinon dire ce que fait un tap sur le texte */
   function bmSlotHTML(n) {
     const bm = state.bookmark;
     if (bm && bm.surah === n) return '<button class="link" data-action="goto-bookmark">' + esc(t().gotoBm(bm.verse)) + '</button>';
-    return bm ? '' : t().readerHint;
+    return t().readerHint;
   }
   /* déplace le signet à l'écran (lecteur ouvert) sans recréer le texte */
   function paintBookmark() {
@@ -871,6 +933,239 @@
     const slot = $('#bm-slot');
     if (slot) slot.innerHTML = bmSlotHTML(n);
   }
+  /* repère de mémorisation à l'écran : numéros des versets sus en vert, et légende de l'état */
+  function paintKnown() {
+    if (state.view !== 'reader') return;
+    const n = state.reader.surah, k = partial(n);
+    textEl.querySelectorAll('.reader-text .verse-seg').forEach((x) => x.classList.toggle('known', Number(x.dataset.v) <= k));
+    setText($('#st-lbl'), statusCap(n));
+  }
+
+  // ── Mot touché ──────────────────────────────────────────
+  /* Un tap colore le mot et ouvre la bande du bas : signet, écoute, « mémorisé jusqu'ici ».
+     Rien ne se superpose au texte : il se resserre au-dessus de la bande. */
+  let pick = null;                      // { v, i, key, at } verset, rang du mot, choisi au clavier, quand
+
+  /* rang du mot sous le doigt : la ligne la plus proche d'abord, puis le mot le plus proche sur cette ligne */
+  function wordAt(seg, x, y) {
+    const range = document.createRange(), it = document.createTreeWalker(seg, NodeFilter.SHOW_TEXT);
+    let word = 0, best = 0, min = Infinity;
+    for (let n = it.nextNode(); n && n.parentNode.className !== 'verse-num'; n = it.nextNode()) {
+      for (const m of n.data.matchAll(/[^ \u00A0]+|[ \u00A0]/g)) {
+        if (m[0] === ' ') { word++; continue; }
+        if (m[0] === NBSP) break;                          // après l'espace insécable vient le numéro
+        range.setStart(n, m.index);
+        range.setEnd(n, m.index + m[0].length);
+        for (const b of range.getClientRects()) {
+          const d = Math.round(Math.abs((b.top + b.bottom) / 2 - y)) * 1e4 + Math.max(b.left - x, x - b.right, 0);
+          if (d < min) { min = d; best = word; }
+        }
+      }
+    }
+    return best;
+  }
+  /* bornes du mot i dans le texte de son verset */
+  function wordSpan(text, i) {
+    let a = 0;
+    while (i-- > 0) a = text.indexOf(' ', a) + 1;
+    const b = text.indexOf(' ', a);
+    return [a, b < 0 ? text.length : b];
+  }
+  /* le verset ; s'il contient le mot touché, ce mot ressort */
+  function verseBody(n, v) {
+    const text = surahOf(n).verses[v - 1];
+    if (!pick || pick.v !== v) return verseHTML(n, v, text);
+    const [a, b] = wordSpan(text, pick.i);
+    return verseHTML(n, v, text, 0, a) + '<span class="w-on">' + verseHTML(n, v, text, a, b) + '</span>' + verseHTML(n, v, text, b);
+  }
+  const paintVerse = (v) => { verseEl(v).innerHTML = verseBody(state.reader.surah, v) + verseNumHTML(v); };
+
+  function pickWord(v, i, key) {
+    if (pick && pick.v === v && pick.i === i) {
+      if (Date.now() - pick.at > 400) closePick();         // un double-tap ne referme pas ce qu'il vient d'ouvrir
+      return;
+    }
+    if (panelOpen) {                                       // toucher le texte referme le panneau, sans que le texte bouge
+      const h = panelEl.offsetHeight;
+      ACTIONS.panel();
+      textEl.scrollTop -= h;
+    }
+    const old = pick;
+    stopSound();
+    pick = { v: v, i: i, key: key, at: Date.now() };
+    if (old && old.v !== v) paintVerse(old.v);
+    paintVerse(v);
+    renderDock();
+    loadWords().catch(() => {});                           // prêt avant qu'on demande à écouter
+    const r = textEl.querySelector('.w-on').getClientRects()[0], low = r.bottom + 14 - textEl.getBoundingClientRect().bottom;
+    if (low > 0) textEl.scrollBy({ top: low, behavior: reducedMotion() ? 'auto' : 'smooth' });   // la bande cachait le mot
+    $('.pick-in').focus({ preventScroll: true });
+  }
+  function closePick() {
+    if (!pick) return;
+    const old = pick;
+    pick = null;
+    closeSound();
+    paintVerse(old.v);
+    renderDock();
+    if (old.key) verseEl(old.v).focus({ preventScroll: true });
+  }
+  function renderPick() {
+    const n = state.reader.surah, v = pick.v, bm = state.bookmark, text = surahOf(n).verses[v - 1];
+    if (dockEl.dataset.shape !== 'pick ' + state.lang) {
+      dockEl.dataset.shape = 'pick ' + state.lang;
+      const btn = (action, val, svg) => '<button class="btn quiet" data-action="' + action + '"' + val + '>' + svg + '<span></span></button>';
+      dockEl.innerHTML = '<div class="pick-in" role="group" aria-labelledby="pick-w pick-v" tabindex="-1">' +
+        '<div class="pick-head"><span class="pick-w" id="pick-w" lang="ar" dir="rtl"></span><span class="pick-v" id="pick-v"></span>' +
+          tbHTML('close-pick', t().closePick, '<span class="x" aria-hidden="true">×</span>') + '</div>' +
+        '<div class="pick-acts">' + btn('mark-verse', '', MARK_SVG) + btn('listen', ' data-v="word"', SOUND_SVG) +
+          '<button class="link" data-action="set-known"></button><button class="link" data-action="listen" data-v="verse"></button></div></div>';
+    }
+    const [a, b] = wordSpan(text, pick.i);
+    $('#pick-w').innerHTML = verseHTML(n, v, text, a, b);
+    setText($('#pick-v'), t().verseN(v));
+    const mark = $('[data-action="mark-verse"]'), here = !!bm && bm.surah === n && bm.verse === v;
+    mark.classList.toggle('set', here);
+    setText(mark.lastChild, here ? t().bmOff : t().bmBtn);
+    const known = $('[data-action="set-known"]');
+    known.classList.toggle('off', state.statuses[n] === 'l');   // sourate déjà sue en entier : rien à marquer
+    setText(known, partial(n) === v ? t().knownOff : t().knownHere);
+    paintSound();
+  }
+
+  // ── Écoute : Mahmoud Khalil Al-Husary, un fichier par verset ──
+  /* Le verset vient d'EveryAyah la première fois, puis reste sur le téléphone. data/words.json donne la durée
+     de chaque mot dans ce fichier, en centièmes de seconde ; un nombre négatif est un silence ou une reprise
+     à sauter, un zéro un mot qu'on n'entend qu'avec le suivant. */
+  let wordsLoading = null;
+  let out = null, outTimer = null;      // sortie son : ouverte dans le geste, refermée peu après
+  let sound = null;                     // demande en cours : { what: 'word' | 'verse', slow, src, vol }
+  let heard = null;                     // { url, buf } dernier verset décodé
+
+  function loadWords() {
+    if (!wordsLoading) {
+      wordsLoading = fetch('data/words.json')
+        .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then((d) => d.verses)
+        .catch((e) => { wordsLoading = null; throw e; });
+    }
+    return wordsLoading;
+  }
+  /* début et fin, en secondes, du mot i, ou du verset entier avec un peu d'air (i absent) */
+  function soundSpan(list, i) {
+    if (i === undefined) return [(list[0] < 0 ? -list[0] : 0) / 100 - 0.2, list.reduce((a, x) => a + Math.abs(x), 0) / 100 + 0.5];
+    let at = 0, k = -1;
+    for (const x of list) {
+      if (x >= 0 && ++k >= i && x > 0) return [at / 100 - 0.02, (at + x) / 100 + 0.05];
+      at += Math.abs(x);
+    }
+    return [0, at / 100];
+  }
+
+  function verseFile(url) {
+    const net = () => fetch(url, { referrerPolicy: 'no-referrer' }).then((r) => { if (!r.ok) throw new Error(r.status); return r; });
+    const box = window.caches ? caches.open(AUDIO_CACHE).catch(() => null) : Promise.resolve(null);
+    return box.then((c) => (!c ? net() : c.match(url).then((hit) => hit || net().then((r) => {
+      c.put(url, r.clone()).then(countSounds).catch(() => {});          // plus de place : on écoute quand même
+      return r;
+    })))).then((r) => r.arrayBuffer()).then((data) => {
+      let dec = out;
+      try { dec = new OfflineAudioContext(1, 1, 22050); } catch (e) { /* fréquence refusée : celle du téléphone */ }
+      return dec.decodeAudioData(data);                                 // à 22 kHz, comme le fichier : deux fois moins de mémoire
+    }).catch((e) => {
+      if (e && e.name === 'EncodingError' && window.caches) caches.open(AUDIO_CACHE).then((c) => c.delete(url)).catch(() => {});   // fichier abîmé
+      throw e;
+    });
+  }
+
+  /* iOS n'ouvre le son que dans un geste. Une sortie qui ne tourne plus (appel, app quittée) est remplacée. */
+  function openSound() {
+    clearTimeout(outTimer);
+    if (out && out.state === 'running') return;
+    closeSound();
+    try { navigator.audioSession.type = 'playback'; } catch (e) { /* sinon le bouton silence de l'iPhone coupe tout */ }
+    const c = out = new (window.AudioContext || window.webkitAudioContext)();
+    c.onstatechange = () => { if (c === out && c.state !== 'running') closeSound(); };
+    c.resume().catch(() => {});
+  }
+  function closeSound() {
+    stopSound();
+    clearTimeout(outTimer);
+    const c = out;
+    out = null;
+    if (c) setTimeout(() => c.close().catch(() => {}), 100);   // le temps que le son s'éteigne
+  }
+  function stopSound() {
+    const s = sound;
+    sound = null;
+    if (s && s.src) {
+      s.src.onended = null;
+      const now = out.currentTime;
+      s.vol.gain.cancelScheduledValues(now);
+      s.vol.gain.setTargetAtTime(0, now, 0.015);           // coupé en douceur, sans clic
+      s.src.stop(now + 0.08);
+    }
+    clearTimeout(outTimer);
+    if (out) outTimer = setTimeout(closeSound, 5000);
+    if (s) paintSound();
+  }
+  function noSound(msg) { closeSound(); toast(msg, { duration: 8000 }); }
+
+  function listen(what) {
+    if (sound && sound.what === what && (what === 'verse' || !sound.src)) {
+      if (what === 'verse') stopSound();                   // « Arrêter » ; un mot déjà demandé, lui, arrive
+      return;
+    }
+    stopSound();
+    try { openSound(); } catch (e) { noSound(t().soundMute); return; }
+    const n = state.reader.surah, v = pick.v, i = what === 'word' ? pick.i : undefined;
+    const url = AUDIO_URL + String(n).padStart(3, '0') + String(v).padStart(3, '0') + '.mp3';
+    const me = sound = { what: what, slow: false, src: null, vol: null };
+    const wait = setTimeout(() => { me.slow = true; paintSound(); }, 300);
+    Promise.all([heard && heard.url === url ? heard.buf : verseFile(url), loadWords()]).then(([buf, words]) => {
+      heard = { url: url, buf: buf };
+      if (sound === me) playSpan(me, buf, soundSpan(words[n - 1][v - 1], i));
+    }).catch(() => { if (sound === me) noSound(t().soundFail); }).then(() => clearTimeout(wait));
+  }
+  function playSpan(me, buf, span) {
+    const from = Math.max(0, span[0]), len = Math.min(span[1], buf.duration) - from;
+    if (!(len > 0.1)) throw new Error('fichier plus court que prévu');
+    const c = out, t0 = c.currentTime, at = t0 + 0.03, src = me.src = c.createBufferSource(), vol = me.vol = c.createGain();
+    src.buffer = buf;
+    src.connect(vol);
+    vol.connect(c.destination);
+    vol.gain.setValueAtTime(0, at);
+    vol.gain.linearRampToValueAtTime(1, at + 0.02);
+    vol.gain.setValueAtTime(1, at + len - 0.05);
+    vol.gain.linearRampToValueAtTime(0, at + len);         // le mot suivant ne pointe pas
+    src.start(at, from, len);
+    src.onended = () => { if (sound === me) stopSound(); };
+    // certains iOS laissent la sortie muette tant que l'app n'a pas été relancée : le dire plutôt que se taire
+    setTimeout(() => { if (sound === me && (c.state !== 'running' || c.currentTime === t0)) noSound(t().soundMute); }, 1500);
+    paintSound();
+  }
+  function paintSound() {
+    const w = $('[data-action="listen"][data-v="word"]'), v = $('[data-action="listen"][data-v="verse"]');
+    if (!w) return;
+    const is = (what) => !!sound && sound.what === what, load = !!sound && !sound.src && sound.slow;
+    w.classList.toggle('on', is('word') && !!sound.src);
+    setText(w.lastChild, is('word') && load ? t().listenLoad : t().listenWord);
+    setText(v, !is('verse') ? t().listenVerse : sound.src ? t().listenStop : load ? t().listenLoad : t().listenVerse);
+  }
+
+  /* versets gardés pour l'écoute hors ligne : combien, et quelle place ils prennent */
+  let kept = { n: 0, mb: 0 };
+  function countSounds() {
+    if (!window.caches) return;
+    caches.has(AUDIO_CACHE).then((has) => (has ? caches.open(AUDIO_CACHE).then((c) => c.matchAll()) : [])).then((all) => {
+      kept = { n: all.length, mb: all.reduce((a, r) => a + (Number(r.headers.get('content-length')) || 180000), 0) / 1e6 };
+      const row = $('#sounds');
+      if (!row) return;
+      row.hidden = !kept.n;
+      setText($('#sounds-note'), soundsNote());
+    }).catch(() => {});
+  }
+  const soundsNote = () => t().soundsNote(kept.n, kept.mb < 10 ? kept.mb.toFixed(1).replace('.', isAr() ? '٫' : ',') : String(Math.round(kept.mb)));
 
   // ── Position dans le texte ──────────────────────────────
   const verseEl = (v) => textEl.querySelector('.reader-text [data-v="' + v + '"]');
@@ -931,13 +1226,18 @@
   }
 
   // ── Réciter de mémoire ──────────────────────────────────
-  const revPool = () => withStatus('l').map((s) => s.n);
+  /* « Mémorisé jusqu'ici » : dernier verset su d'une sourate en cours ; une sourate mémorisée l'est en entier */
+  const partial = (n) => (state.statuses[n] === 'p' ? state.known[n] || 0 : 0);
+  const knownTo = (n) => (state.statuses[n] === 'l' ? surahOf(n).verses.length : partial(n));
+  const revPool = () => QURAN.surahs.filter((s) => knownTo(s.n)).map((s) => s.n);
+  /* où s'arrête la récitation : à ce qu'on sait pour un tirage, à la fin de la sourate si on l'a choisie soi-même */
+  const revEnd = (n, manual) => (manual ? surahOf(n).verses.length : knownTo(n));
 
   function makeSession(n, from, manual) {
-    const len = surahOf(n).verses.length;
+    const len = revEnd(n, manual);
     let a = 1, b = len;
     if (len > LONG_SURAH) {
-      a = Math.min(Math.max(1, from || 1), len);
+      a = from >= 1 && from <= len ? from : 1;
       if (len - a < 5) a = Math.max(1, len - PASSAGE + 1);   // jamais de passage minuscule en fin de sourate
       b = Math.min(len, a + PASSAGE - 1);
       if (len - b < 6) b = len;          // pas de minuscule reste en fin de sourate
@@ -957,7 +1257,7 @@
     revSession = null;
     const s = r && surahOf(r.surah);
     if (!s || !(r.from >= 1 && r.to <= s.verses.length && r.from <= r.to) || typeof r.revealed !== 'string' ||
-        r.revealed.length !== r.to - r.from + 1 || (!r.manual && state.statuses[r.surah] !== 'l')) {
+        r.revealed.length !== r.to - r.from + 1 || r.to > revEnd(r.surah, r.manual)) {
       state.rev = null;
       if (state.view === 'session') state.view = state.reader ? 'reader' : null;
       return;
@@ -972,7 +1272,7 @@
 
   /* fin d'un passage ou d'une sourate : on enregistre la révision et on avance le curseur */
   function completeRev() {
-    const n = revSession.surah, len = surahOf(n).verses.length;
+    const n = revSession.surah, len = revEnd(n, revSession.manual);
     state.lastReviewed[n] = Date.now();
     if (len > LONG_SURAH) state.revCursor[n] = revSession.to >= len ? 1 : revSession.to + 1;
     revDoneAt = Date.now();
@@ -1002,17 +1302,22 @@
     '</section>';
   }
 
-  /* pied de la récitation : une action principale sous le pouce, deux secondaires en dessous.
+  /* pied de la sourate : la bande du mot touché en lecture, les boutons de la récitation sinon.
      Mis à jour en place tant que ses boutons sont les mêmes : le focus et VoiceOver y restent. */
   function renderDock() {
-    dockEl.hidden = state.view !== 'session';
-    if (dockEl.hidden) return;
-    const s = surahOf(revSession.surah);
+    const strip = state.view === 'reader' && !!pick;
+    dockEl.hidden = state.view !== 'session' && !strip;
+    dockEl.classList.toggle('pick', strip);
+    if (strip) renderPick(); else if (!dockEl.hidden) renderRevDock();
+  }
+  /* récitation : une action principale sous le pouce, deux secondaires en dessous */
+  function renderRevDock() {
+    const s = surahOf(revSession.surah), end = revEnd(s.n, revSession.manual);
     const canDraw = !revSession.manual && revPool().some((n) => n !== s.n);
     const done = revComplete(), count = revDoneCount(), total = revSession.revealed.length;
     let main, left, right;
     if (done) {
-      const more = s.verses.length > LONG_SURAH && revSession.to < s.verses.length;
+      const more = end > LONG_SURAH && revSession.to < end;
       main = more ? ['next-passage', t().nextPassage] : canDraw ? ['draw', t().anotherSurah] : ['close-rev', t().closeRev];
       left = ['restart-rev', t().restart];
       right = main[0] === 'close-rev' ? null : ['close-rev', t().closeRev];
@@ -1165,6 +1470,8 @@
       sec(t().grpData,
         act('export-data', t().exportBtn, state.lastExport ? t().lastExport(dayMonth(new Date(state.lastExport))) : t().noExport) +
         act('import-data', t().importBtn, '') +
+        '<div class="set-row" id="sounds"' + (kept.n ? '' : ' hidden') + '><span class="set-label">' + t().soundsRow + '<span class="set-note" id="sounds-note">' + soundsNote() + '</span></span>' +
+          '<button class="link danger" data-action="clear-sounds">' + t().resetAct + '</button></div>' +
         '<div class="set-row"><span class="set-label">' + t().resetBtn + '<span class="set-note" id="reset-note">' + t().resetNote + '</span></span>' +
           '<button class="link danger" data-action="reset-data">' + t().resetAct + '</button></div>') +
       sec(t().grpApp,
@@ -1188,15 +1495,16 @@
   }
   function exportDone() {
     state.lastExport = Date.now();
+    state.remindAt = Date.now() + REMIND_MS;
     save();
     toast(t().exportOk);
-    if (!state.view && state.tab === 'settings') rerenderRoot();
+    if (!state.view && state.tab !== 'surahs') rerenderRoot();
   }
   function exportData() {
     const live = state.runningSince ? splitByDay(state.runningSince, Date.now()) : [];
     const payload = Object.assign(
       { _app: 'wird', _version: APP_VERSION, _exported: new Date().toISOString() },
-      state, { runningSince: null, tab: 'home', view: null, reader: null, rev: null, sessions: state.sessions.concat(live) });
+      state, { runningSince: null, runAuto: false, tab: 'home', view: null, reader: null, rev: null, sessions: state.sessions.concat(live) });
     const json = JSON.stringify(payload, null, 2);
     const name = 'wird-' + dayKey(new Date()) + '.json';
     let file = null;
@@ -1235,9 +1543,10 @@
       when: exp && !isNaN(exp) ? dayMonth(exp) : '',
       data: {
         statuses: perSurah(obj.statuses, (v) => v === 'l' || v === 'p'),
+        known: perSurah(obj.known, (v, n) => Number.isInteger(v) && v >= 1 && v < verses(n)),
         sessions: obj.sessions
           .filter((s) => s && DATE_RE.test(s.d) && dayKey(new Date(s.d + 'T12:00:00')) === s.d && Number(s.s) >= 1 && Number(s.s) <= 86400)
-          .map((s) => ({ d: s.d, t: Number(s.t) || 0, s: Math.floor(Number(s.s)) })),
+          .map((s) => Object.assign({ d: s.d, t: Number(s.t) || 0, s: Math.floor(Number(s.s)) }, s.a ? { a: 1 } : {})),
         lastReviewed: perSurah(obj.lastReviewed, (v) => typeof v === 'number' && v > 0),
         revCursor: perSurah(obj.revCursor, (v, n) => Number.isInteger(v) && v >= 1 && v <= verses(n)),
         bookmark: Number.isInteger(bs) && bs >= 1 && bs <= 114
@@ -1261,7 +1570,7 @@
       if (!window.confirm(t().importConfirm(b.data.sessions.length, nL, b.when))) return;
       const backup = JSON.stringify(state);
       const keep = { goalMin: state.goalMin, quranScale: state.quranScale, tajweed: state.tajweed, theme: state.theme, lang: state.lang,
-        lastExport: state.lastExport, runningSince: state.runningSince };
+        lastExport: state.lastExport, runningSince: state.runningSince, autoTold: state.autoTold, remindAt: Date.now() + REMIND_MS };
       for (const k of Object.keys(b.prefs)) if (b.prefs[k] !== undefined) keep[k] = b.prefs[k];
       replaceState(Object.assign(freshState(), b.data, keep, { tab: 'settings' }));
       if (state.tajweed && !TAJ) loadTajweed().catch(() => {});
@@ -1271,6 +1580,9 @@
   function replaceState(next) {
     state = next;
     normalizeQuranScale();
+    initRemind();
+    pick = null;
+    closeSound();
     panelOpen = false; readPos = null; picked = null; tabPos = {};
     restoreRev();
     save();
@@ -1302,7 +1614,7 @@
     const backup = JSON.stringify(state);
     replaceState(Object.assign(freshState(), {
       theme: state.theme, lang: state.lang, goalMin: state.goalMin, quranScale: state.quranScale,
-      tajweed: state.tajweed, lastExport: state.lastExport, runningSince: state.runningSince, tab: 'settings'
+      tajweed: state.tajweed, lastExport: state.lastExport, runningSince: state.runningSince, autoTold: state.autoTold, remindAt: Date.now() + REMIND_MS, tab: 'settings'
     }));
     toast(t().resetDone, { actions: [{ label: t().undo, fn: () => restoreBackup(backup) }], duration: 8000 });
   }
@@ -1421,10 +1733,13 @@
     pressSeg(layerTopEl.querySelector('[data-v="' + state.view + '"]'));
     renderRunSlots();
   }
-  /* chrono dans les barres : le temps en cours (un tap l'arrête) ; à l'arrêt, une icône dans la sourate seulement */
+  /* chrono dans les barres : lancé à la main, le temps en cours ; dans la sourate, une simple icône,
+     dorée tant qu'il tourne tout seul : pas de chiffres qui défilent à côté du texte */
   function renderRunSlots() {
     document.querySelectorAll('.run-slot').forEach((slot) => {
-      slot.innerHTML = state.runningSince ? pillHTML() : layerEl.contains(slot) ? tbHTML('toggle-run', t().chronoStart, TIMER_SVG) : '';
+      const inText = layerEl.contains(slot), on = !!state.runningSince;
+      if (inText && !layerOn) return;                      // la sourate s'en va : on ne la repeint pas
+      slot.innerHTML = manualRun() ? pillHTML() : inText ? tbHTML('toggle-run', on ? t().pillLabel : t().chronoStart, TIMER_SVG, on ? ' data-on' : '') : '';
     });
   }
   function renderPanel() {
@@ -1452,10 +1767,13 @@
     bodyEl.innerHTML = { home: homeHTML, surahs: surahsHTML, settings: settingsHTML }[state.tab]();
     if (state.tab === 'home') patchHome();
     if (state.tab === 'surahs') paintLearned();
+    if (state.tab === 'settings') countSounds();
   }
   function rerenderRoot() { const y = bodyEl.scrollTop; renderRoot(); bodyEl.scrollTop = y; }
   /* la sourate ouverte, dans son mode */
   function renderLayer() {
+    pick = null;
+    closeSound();
     layerEl.dataset.mode = state.view;
     renderLayerTop();
     renderPanel();
@@ -1473,7 +1791,7 @@
 
   // ── Écran allumé pendant la lecture et la révision ─────
   let wakeLock = null, wakePending = false;
-  function wantWake() { return !!state.view && document.visibilityState === 'visible'; }
+  function wantWake() { return !!state.view && !idle && document.visibilityState === 'visible'; }
   function syncWakeLock() {
     if (!('wakeLock' in navigator)) return;
     const want = wantWake();
@@ -1515,12 +1833,13 @@
     const goalSec = state.goalMin * 60;
     if (prevTodaySec !== null && prevTodaySec < goalSec && ts >= goalSec) toast(t().goalDone);
     prevTodaySec = ts;
+    if (Date.now() - state.seenAt > 60000) save();         // dernier signe de vie, si l'app est fermée d'un coup
     tickId = setTimeout(tick, 1000 - ((Date.now() - state.runningSince) % 1000) + 15);
   }
 
   /* chrono oublié : on demande avant d'enregistrer des heures fantômes */
   function checkStaleRun() {
-    if (!state.runningSince || runningElapsed() <= MAX_RUN_SEC) return false;
+    if (!manualRun() || runningElapsed() <= MAX_RUN_SEC) return false;
     toast(t().staleRun(fmtDur(runningElapsed())), {
       sticky: true,
       actions: [
@@ -1556,7 +1875,9 @@
     const since = state.runningSince;
     const end = Math.min(endMs || Date.now(), Date.now());
     const sec = Math.max(0, Math.floor((end - since) / 1000));
+    if (layerOn) { autoOff = true; autoSec = 0; }          // arrêté d'un tap : il ne repart pas tout seul sous les yeux
     state.runningSince = null;
+    state.runAuto = false;
     savedUntil = 0;
     if (sec < MIN_SESSION_SEC) {
       save();
@@ -1569,9 +1890,7 @@
     state.sessions.push(...parts);
     state.best = Math.max(state.best, streakOf(dayTotals()));
     save();
-    savedText = t().saved(fmtDur(sec));
-    savedUntil = Date.now() + 3200;
-    setTimeout(() => { if (!state.runningSince) patchHome(); }, 3400);
+    flashSaved(sec);
     afterRunChange();
     toast(savedText, {
       duration: 6000,
@@ -1585,9 +1904,74 @@
     });
   }
 
-  function toggleRun() {
-    if (state.runningSince) { stopRun(false); return; }
+  /* « Séance enregistrée », un instant sous l'heure de l'accueil */
+  function flashSaved(sec) {
+    savedText = t().saved(fmtDur(sec));
+    savedUntil = Date.now() + 3200;
+    setTimeout(() => { if (!manualRun()) patchHome(); }, 3400);
+  }
+
+  // ── Chrono automatique ──────────────────────────────────
+  /* Il part à l'ouverture d'une sourate et s'arrête à sa fermeture, sans rien demander. Le bouton de
+     l'accueil reste pour lire sur papier : cette séance-là ne s'arrête qu'à la main. */
+  let autoOff = false;                  // arrêté d'un tap dans la sourate : il attend la prochaine ouverture
+  let autoSec = 0;                      // déjà enregistré depuis l'ouverture
+  let idle = false, idleTimer = null, lastTouch = 0;
+
+  function autoStart() {
+    if (state.runningSince || autoOff || idle || !layerOn || document.hidden) return;
     state.runningSince = Date.now();
+    state.runAuto = true;
+    save();
+    afterRunChange();
+  }
+  /* enregistre sans message ; les morceaux d'un même jour n'en font qu'un */
+  function autoStop(endMs) {
+    if (!state.runningSince || !state.runAuto) return;
+    const since = state.runningSince, sec = Math.floor(((endMs || Date.now()) - since) / 1000);
+    state.runningSince = null;
+    state.runAuto = false;
+    if (sec >= (autoSec ? 1 : GLANCE_SEC)) {
+      for (const p of splitByDay(since, since + sec * 1000)) {
+        const same = state.sessions.find((x) => x.a && x.d === p.d);
+        if (same) { same.s += p.s; same.t = p.t; } else state.sessions.push(Object.assign(p, { a: 1 }));
+      }
+      autoSec += sec;
+      state.best = Math.max(state.best, streakOf(dayTotals()));
+    }
+    save();
+    afterRunChange();
+  }
+  /* un geste : la lecture continue. Sans un geste depuis longtemps, le téléphone est posé :
+     le chrono s'arrête et l'écran peut s'éteindre ; le geste suivant relance tout. */
+  function touched() {
+    lastTouch = Date.now();
+    if (!layerOn) return;
+    if (idle) { idle = false; autoStart(); syncWakeLock(); }
+    if (!idleTimer) idleTimer = setTimeout(checkIdle, IDLE_MS);
+  }
+  function checkIdle() {
+    idleTimer = null;
+    if (!layerOn) return;
+    const rest = lastTouch + IDLE_MS - Date.now();
+    if (rest > 0) { idleTimer = setTimeout(checkIdle, rest); return; }
+    idle = true;
+    autoStop();
+    syncWakeLock();
+  }
+
+  function toggleRun() {
+    if (state.runAuto && Date.now() - state.runningSince < 600) return;   // ce geste vient de le relancer
+    if (state.runningSince) { stopRun(false); return; }
+    if (layerOn) {                                         // relancé dans la sourate : il s'arrêtera avec elle
+      autoOff = false;
+      closeToast();
+      autoStart();
+      announce(t().recordingSR);
+      return;
+    }
+    state.runningSince = Date.now();
+    state.runAuto = false;
     savedUntil = 0;
     save();
     closeToast();
@@ -1599,8 +1983,8 @@
   function setSurahStatus(n, next, fromList) {
     const cur = state.statuses[n];
     if (next) state.statuses[n] = next; else delete state.statuses[n];
-    // une révision tirée au sort n'a plus lieu d'être si la sourate n'est plus mémorisée
-    const dropped = next !== 'l' && revSession && !revSession.manual && revSession.surah === n ? revSession : null;
+    // une révision tirée au sort n'a plus lieu d'être si elle dépasse ce qu'on sait
+    const dropped = revSession && !revSession.manual && revSession.surah === n && revSession.to > knownTo(n) ? revSession : null;
     if (dropped) { revSession = null; persistRev(); }
     save();
     const s = surahOf(n);
@@ -1609,8 +1993,11 @@
     if (btn) {
       btn.innerHTML = dotHTML(next || '');
       btn.setAttribute('aria-label', t().statusBtn(surahLabel(s), t().status[next || 'none']));
+      setText(btn.parentNode.querySelector('.srow-meta'), rowMeta(s));
     }
     paintLearned();
+    paintKnown();
+    if (pick) renderDock();
     const seg = state.view === 'reader' && state.reader.surah === n && textEl.querySelector('[data-action="set-status"][data-v="' + (next || 'none') + '"]');
     if (seg) pressSeg(seg);
     if (fromList && cur === 'l' && !next) {
@@ -1693,6 +2080,10 @@
     const opening = !layerOn;
     if (opening) {
       layerOn = true;
+      autoOff = idle = false;
+      autoSec = 0;
+      touched();
+      autoStart();
       layerAt = Infinity;                                  // le second tap peut attendre la fin du rendu
       requestAnimationFrame(() => { layerAt = Date.now(); });
       const a = document.activeElement;
@@ -1707,7 +2098,15 @@
     if (opening) slide(still ? 0 : layerEl.clientWidth, 0);
     if ($('#toast')) placeToast();
     if (opening) $('#sh-name').focus({ preventScroll: true });
+    if (opening && !state.autoTold) setTimeout(tellAuto, 700);
     syncWakeLock();
+  }
+  /* une seule fois : ce que veut dire l'icône dorée */
+  function tellAuto() {
+    if (!layerOn || !state.runAuto || $('#toast')) return;
+    state.autoTold = true;
+    save();
+    toast(t().autoTold, { duration: 5000 });
   }
   /* l'onglet est resté en place : on n'y rafraîchit que ce que la sourate a pu changer (signet, récitation, chrono) */
   function refreshRoot() {
@@ -1718,6 +2117,11 @@
   function closeText(from) {
     if (!layerOn) return;
     layerOn = false;
+    autoStop();
+    if (autoSec) flashSaved(autoSec);
+    pick = null;
+    heard = null;
+    closeSound();
     const n = state.view === 'reader' ? state.reader.surah : revSession.surah;
     if (revSession && revComplete()) revSession = null;
     state.view = null;
@@ -1793,15 +2197,17 @@
     'mode': (el) => { if (el.dataset.v !== state.view) (state.view === 'reader' ? recite : readHere)(); },
     'recite': recite,
     'toggle-run': toggleRun,
-    'panel': () => { panelOpen = !panelOpen; renderPanel(); },
+    'panel': () => { panelOpen = !panelOpen; if (panelOpen) closePick(); renderPanel(); },
 
     // accueil
     'resume': () => { if (state.bookmark) openReader(state.bookmark.surah, state.bookmark.verse, true); },
     'memorize': () => {
       const p = withStatus('p'), bm = state.bookmark;
-      if (p.length === 1) openReader(p[0].n, bm && bm.surah === p[0].n ? bm.verse : 0, true);
-      else showSurahs('p');
+      if (p.length !== 1) { showSurahs('p'); return; }
+      const n = p[0].n;
+      openReader(n, state.known[n] ? state.known[n] + 1 : bm && bm.surah === n ? bm.verse : 0, true);
     },
+    'remind-later': () => { state.remindAt = Date.now() + REMIND_MS; save(); rerenderRoot(); },
     'go-surahs': () => showSurahs('all'),
     'pick-bar': (el) => { const i = Number(el.dataset.i); picked = picked === i ? null : i; patchHome(); },
     'chart-mode': (el) => { chartMode = el.dataset.v; picked = null; $('#past').textContent = ''; patchHome(); },
@@ -1833,18 +2239,34 @@
     'open-surah': (el) => openReader(Number(el.dataset.n)),
 
     // lire
-    'mark-verse': (el) => {
-      const n = state.reader.surah, v = Number(el.dataset.v), prev = state.bookmark;
-      const move = (bm) => { state.bookmark = bm; save(); paintBookmark(); };
-      if (prev && prev.surah === n && prev.verse === v) {
-        toast(t().bmHere, { actions: [{ label: t().bmRemove, fn: () => {
-          move(null);
-          toast(t().bmRemoved, { actions: [{ label: t().undo, fn: () => move(prev) }] });
-        } }] });
-        return;
-      }
-      move({ surah: n, verse: v });
-      toast(t().bmSet(surahLabel(surahOf(n)), v), { actions: [{ label: t().undo, fn: () => move(prev) }] });
+    'pick-word': (el, e) => {
+      const key = !e.detail && !e.clientX && !e.clientY;   // au clavier : premier mot du verset
+      pickWord(Number(el.dataset.v), key ? 0 : wordAt(el, e.clientX, e.clientY), key);
+    },
+    'close-pick': closePick,
+    'listen': (el) => listen(el.dataset.v),
+    'mark-verse': () => {
+      const n = state.reader.surah, v = pick.v, prev = state.bookmark;
+      const move = (bm) => { state.bookmark = bm; save(); paintBookmark(); if (pick) renderDock(); };
+      const off = !!prev && prev.surah === n && prev.verse === v;
+      closePick();
+      move(off ? null : { surah: n, verse: v });
+      toast(off ? t().bmRemoved : t().bmSet(surahLabel(surahOf(n)), v), { actions: [{ label: t().undo, fn: () => move(prev) }] });
+    },
+    /* « Mémorisé jusqu'ici » : la révision tirera dans ces versets ; au dernier verset, la sourate est sue */
+    'set-known': () => {
+      const n = state.reader.surah, v = pick.v, st = state.statuses[n], was = state.known[n], rev = revSession;
+      const off = partial(n) === v, all = v === surahOf(n).verses.length, name = surahLabel(surahOf(n));
+      const set = (status, known) => {
+        if (known) state.known[n] = known; else delete state.known[n];
+        setSurahStatus(n, status, false);
+      };
+      closePick();
+      set(all && !off ? 'l' : 'p', all || off ? 0 : v);
+      toast(off ? t().knownRemoved : all ? t().statusChanged(name, t().status.l) : name + COLON() + t().knownTo(v), { actions: [{ label: t().undo, fn: () => {
+        set(st, was);
+        if (rev && !revSession) { revSession = rev; persistRev(); }
+      } }] });
     },
     'goto-bookmark': () => { if (state.bookmark) scrollToVerse(state.bookmark.verse, true); },
     'set-status': (el) => { setSurahStatus(state.reader.surah, el.dataset.v === 'none' ? undefined : el.dataset.v, false); },
@@ -1898,6 +2320,7 @@
     'export-data': exportData,
     'import-data': () => $('#import-file').click(),
     'reset-data': resetData,
+    'clear-sounds': () => { caches.delete(AUDIO_CACHE).then(countSounds).catch(() => {}); toast(t().soundsGone); },
     'check-update': checkUpdate,
     'toast-act': (el) => {
       const a = toastActs[Number(el.dataset.i)];
@@ -1943,7 +2366,7 @@
   function setTajweed(on) {
     state.tajweed = on;
     save();
-    const show = () => { if (state.view) { renderPanel(); repaintText(); } };
+    const show = () => { if (state.view) { renderPanel(); repaintText(); renderDock(); } };
     if (!on || TAJ) { show(); return; }
     loadTajweed().then(() => { if (state.tajweed) show(); }).catch(() => {
       state.tajweed = false;
@@ -1961,14 +2384,14 @@
     // la sourate arrive ou s'en va : ses versets ne répondent pas encore, ou plus
     if (layerEl.contains(el) && (!layerOn || Date.now() - layerAt < 350)) return;
     const refocus = focusSelector(el);
-    act(el);
+    act(el, e);
     restoreFocus(refocus);
   });
 
   document.addEventListener('keydown', (e) => {
     const tg = e.target;
     if (e.key === 'Escape' && state.view) {
-      if (panelOpen) ACTIONS.panel(); else closeText();
+      if (panelOpen) ACTIONS.panel(); else if (pick) closePick(); else closeText();
       return;
     }
     if (!tg || !tg.matches) return;
@@ -2018,30 +2441,47 @@
 
   function keepReaderVerse() { if (QURAN && state.view === 'reader') state.reader.verse = currentVerse(); }
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      keepReaderVerse();
-      save();
-    } else if (QURAN) {
+    if (document.hidden) leave();
+    else if (QURAN) {
+      syncState();
       const hd = $('#home-date');
       if (hd) hd.innerHTML = dateHTML();
       patchHome();
+      touched();
+      autoStart();
       tick();
       checkStaleRun();
     }
     syncWakeLock();
   });
-  window.addEventListener('pagehide', () => { keepReaderVerse(); save(); });
+  window.addEventListener('pagehide', leave);
+  /* app quittée : rien ne tourne ni ne sonne derrière */
+  function leave() {
+    keepReaderVerse();
+    closeSound();
+    autoStop();
+    save();
+  }
+  for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, touched, { passive: true });
 
-  /* l'app ouverte deux fois (onglet + app installée) : on reprend ce que l'autre vient d'écrire */
-  window.addEventListener('storage', (e) => {
-    if (e.key !== KEY || !e.newValue || !QURAN) return;
-    state = Object.assign(loadState(), { tab: state.tab, view: state.view, reader: state.reader, rev: state.rev });
+  /* l'app ouverte deux fois (onglet + app installée) : on reprend ce que l'autre vient d'écrire.
+     Le chrono automatique, lui, appartient à la fenêtre où l'on lit. */
+  function localRaw() { try { return localStorage.getItem(KEY); } catch (e) { return lastRaw; } }
+  function syncState() {
+    if (localRaw() === lastRaw || !localRaw()) return;
+    const mine = { tab: state.tab, view: state.view, reader: state.reader, rev: state.rev }, own = state.runAuto;
+    const since = state.runningSince;
+    state = Object.assign(loadState(), mine);
+    if (own || state.runAuto) { state.runningSince = own ? since : null; state.runAuto = own; }
     applyChrome();
     renderTop();
     rerenderRoot();
     paintBookmark();
+    paintKnown();
+    if (pick) renderDock();
     tick();
-  });
+  }
+  window.addEventListener('storage', (e) => { if (e.key === KEY && e.newValue && QURAN) syncState(); });
 
   bodyEl.addEventListener('scroll', () => topEl.classList.toggle('scrolled', bodyEl.scrollTop > 4), { passive: true });
   textEl.addEventListener('scroll', trackText, { passive: true });
@@ -2150,6 +2590,9 @@
         QURAN = prepareData(data);
         if (state.reader && !surahOf(state.reader.surah)) { state.reader = null; if (state.view === 'reader') state.view = null; }
         restoreRev();
+        initRemind();
+        // l'app a été fermée d'un coup pendant une lecture : on garde jusqu'au dernier signe de vie
+        if (state.runAuto) autoStop(Math.max(state.seenAt, state.runningSince));
         renderTop();
         renderTabs();
         if (state.view) {
@@ -2167,8 +2610,9 @@
         lastTickDay = dayKey(new Date());
         tick();
         checkStaleRun();
+        setTimeout(countSounds, 1500);
         if (state.tajweed) {
-          loadTajweed().then(() => { if (state.view) repaintText(); }).catch(() => {});
+          loadTajweed().then(() => { if (state.view) { repaintText(); renderDock(); } }).catch(() => {});
         }
       })
       .catch(() => {

@@ -169,7 +169,7 @@ button:active, .srow-main:active { opacity: 0.55; }
   display: flex; align-items: center; justify-content: center;
   color: var(--muted); font-size: 15px; font-weight: 500;
 }
-.tb[aria-expanded='true'] { color: var(--gold); }
+.tb[aria-expanded='true'], .tb[data-on] { color: var(--gold); }
 .brand { font-family: var(--f-title); font-size: 21px; color: var(--gold); line-height: 1.6; }
 /* sourate : lire ou réciter, à côté du retour ; le chrono et l'affichage à l'autre bout */
 .topbar .seg { margin-inline-end: auto; }
@@ -188,7 +188,7 @@ button:active, .srow-main:active { opacity: 0.55; }
 .clk { direction: ltr; display: inline-flex; }
 .clk .s { width: 0.6em; text-align: center; }
 
-/* ── Pied : onglets, ou boutons de la récitation ───────── */
+/* ── Pied : onglets, bande du mot touché, ou boutons de la récitation ── */
 /* les libellés descendent jusqu'au trait d'accueil d'iOS, sans vide dessous */
 .tabbar {
   flex: none;
@@ -212,6 +212,24 @@ button:active, .srow-main:active { opacity: 0.55; }
 .dock-more .link:last-child { justify-self: end; text-align: end; }
 .dock-count { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dock-count.ok { color: var(--ok); font-weight: 500; }
+
+/* mot touché : à gauche ce qu'on marque, à droite ce qu'on écoute */
+.dock.pick { padding: 4px var(--side) max(4px, calc(var(--safe-b) - 22px)); background: var(--raise); border-top: 1px solid var(--line); animation: rise 0.18s ease-out; }
+@keyframes rise { from { transform: translateY(40px); } }
+.pick-in { outline: none; }
+.pick-head { display: flex; align-items: center; gap: 14px; margin-bottom: 4px; }
+.pick-w { font-family: var(--f-quran); font-size: 30px; line-height: 1.75; color: var(--gold); }
+.pick-w:has(i) { color: var(--text); }
+.pick-v { flex: 1; font-size: 14px; color: var(--muted); }
+.pick-v::first-letter { text-transform: uppercase; }
+.pick-head .tb { margin-inline-end: -12px; }
+.x { font-size: 26px; font-weight: 300; line-height: 1; }
+.pick-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.pick-acts .btn { min-height: 48px; padding: 0 8px; gap: 8px; font-size: 15px; white-space: nowrap; }
+.pick-acts .btn.on, .pick-acts .set svg { color: var(--gold); }
+.pick-acts .set svg { fill: currentColor; }
+.pick-acts .link { font-size: 14px; }
+.pick-acts .off { visibility: hidden; }
 
 /* ── Boutons ───────────────────────────────────────────── */
 .btn {
@@ -290,7 +308,7 @@ html[dir='rtl'] .tb .chev { transform: none; }
   display: flex; align-items: center; gap: 12px;
   border-top: 1px solid var(--line); text-align: start;
 }
-.row-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.row-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; text-align: start; }
 .row-main { font-size: 16px; font-weight: 500; }
 
 /* ── Progression ───────────────────────────────────────── */
@@ -379,8 +397,11 @@ html[lang='ar'] .srow-name { font-size: 18px; }
 .verse-seg.flash { animation: seg-flash 1.4s ease-out; }
 @keyframes seg-flash { from { background: var(--mark); } to { background: transparent; } }
 .verse-seg.bookmarked.flash { animation: none; }
-/* la police du Mushaf dessine elle-même le médaillon autour du numéro */
+/* le mot touché ressort par sa couleur : rien derrière ni autour du texte */
+.w-on, .w-on i { color: var(--gold); }
+/* la police du Mushaf dessine elle-même le médaillon autour du numéro ; vert, le verset est su */
 .verse-num { color: var(--gold); }
+.verse-seg.known .verse-num { color: var(--ok); }
 /* verset masqué : le vrai texte, transparent, sur une ligne de points — la révélation ne décale rien */
 .mask {
   color: transparent;
@@ -458,6 +479,12 @@ i[class^='tj-'] { font-style: normal; }
   .step-val { min-width: 62px; }
   .fig b { font-size: 25px; }
 }
+@media (max-width: 374px) {
+  .pick-acts .btn svg { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock.pick { animation: none; }
+}
 @media (max-height: 700px) {
   .home-run { gap: 18px; padding: 10px 0 16px; }
   .ring-time { font-size: 42px; }
@@ -476,4 +503,7 @@ i[class^='tj-'] { font-style: normal; }
   .dock { display: grid; grid-template-columns: 1fr 1.4fr; gap: 0 20px; align-items: center; }
   .dock .prog { grid-column: 1 / -1; margin-bottom: 6px; }
   .dock .btn { min-height: 44px; }
+  .dock.pick { display: block; }
+  .pick-in { display: grid; grid-template-columns: 1fr 1.6fr; gap: 0 20px; align-items: center; }
+  .pick-head { margin: 0; }
 }
