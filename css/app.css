@@ -458,6 +458,8 @@ i[class^='tj-'] { font-style: normal; }
   background: var(--raise); border-top: 1px solid var(--line);
   font-size: 15px;
 }
+/* au-dessus de la bande, il en recouvre le filet : sinon une fraction de pixel laisse voir le texte */
+.toast-slot:has(+ .dock.pick:not([hidden])) .toast { bottom: -1px; border-bottom: 1px solid var(--line); }
 .toast-slot:has(+ .dock[hidden]) .toast { padding-bottom: max(6px, calc(var(--safe-b) - 12px)); }
 .toast-msg { flex: 1 1 150px; padding: 6px 0; line-height: 1.45; }
 .toast-acts { display: flex; gap: 18px; margin-inline-start: auto; }
