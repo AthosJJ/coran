@@ -1,18 +1,25 @@
 /* وِرد — suivi de lecture & mémorisation du Coran (Hafs)
-   Vanilla JS · état en localStorage · données coraniques locales (data/quran.json) */
+   Vanilla JS · état en localStorage · données coraniques locales (data/quran.json)
+
+   Deux niveaux d'écran, pas plus :
+   - cinq onglets : accueil, sourates, révision, statistiques, réglages ;
+   - deux vues plein écran, sans barre d'onglets, où seul le texte compte :
+     le lecteur (view « reader ») et la révision masquée (view « session »).
+   On quitte une vue par la flèche ou en glissant de gauche à droite. */
 (function () {
   'use strict';
 
   // ── Constantes ──────────────────────────────────────────
   const KEY = 'wird:v1';
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
+  const TABS = ['home', 'surahs', 'review', 'stats', 'settings'];
   const GOAL_MIN = 5, GOAL_MAX = 120, GOAL_STEP = 5;
   const THEME_COLOR = { night: '#0B1413', cream: '#F6EFE0' };
   const MIN_SESSION_SEC = 10;          // en dessous : tap accidentel, rien n'est enregistré
   const MAX_RUN_SEC = 3 * 3600;        // au-delà : chrono sans doute oublié, on demande
   const PASSAGE = 20;                  // révision des longues sourates par passages de 20 versets
   const LONG_SURAH = 40;
-  const NBSP = ' ';
+  const NBSP = '\u00A0';
 
   // ── Accords (العدد والمعدود / pluriels français) ────────
   const PR = {};
@@ -37,19 +44,20 @@
   const arCount = (n, u) => (n === 1 ? AR_ONE[u] : n === 2 ? AR_U[u].two : arNum(n) + ' ' + ar(n, u));
   const ar = (n, u) => pl('ar', n, AR_U[u]);
   const fr = (n, one, other) => pl('fr', n, { one: one, other: other });
+  /* « يوم واحد », « يومان متتاليان », « ٣ أيام متتالية », « ١١ يومًا متتاليًا » */
+  const arRun = (n) => (n === 1 ? AR_ONE.day : n === 2 ? AR_U.dayRun.two : arNum(n) + ' ' + ar(n, 'dayRun'));
 
   // ── i18n ────────────────────────────────────────────────
   /* Toutes les fonctions reçoivent des nombres BRUTS : la conversion en
      chiffres arabes-indiens se fait ici, jamais avant une comparaison. */
   const STR = {
     ar: {
-      appName: 'وِرد',
       tabs: { home: 'الرئيسية', surahs: 'السور', review: 'المراجعة', stats: 'الإحصاء', settings: 'الإعدادات' },
-      themeBtn: 'تبديل المظهر', langBtn: 'Français',
-      todayCap: 'اليوم',
-      ofGoal: (g) => 'من هدف ' + arNum(g) + ' ' + ar(g, 'min'),
+      themeBtn: 'تبديل المظهر', langBtn: 'Français', back: 'رجوع',
+      displayBtn: 'خيارات العرض', testBtn: 'اختبر حفظك (النص مخفي)', testLong: 'اختبر حفظك',
+      ofGoal: (g) => 'من ' + arNum(g) + ' ' + ar(g, 'min') + ' اليوم',
       goalDone: 'بلغتَ هدف اليوم ✓',
-      sessionLbl: (c) => 'هذه الجلسة، ' + c,
+      sessionLbl: (d) => 'منها ' + d + ' في هذه الجلسة',
       saved: (d) => 'سُجِّلت الجلسة، ' + d,
       tooShort: 'جلسة قصيرة جدًّا، لم تُسجَّل',
       staleRun: (d) => 'المؤقّت يعمل منذ ' + d + '. كم قرأت فعلًا؟',
@@ -57,88 +65,86 @@
       askMin: 'كم دقيقة قرأت فعلًا؟', discarded: 'تم تجاهل الجلسة',
       start: 'ابدأ القراءة', stop: 'إيقاف',
       recordingSR: 'بدأ تسجيل القراءة',
-      pillLabel: 'القراءة جارية، اضغط للإيقاف',
-      streakCard: () => 'سلسلة قراءة متتالية',
-      dayUnit: (n) => ar(n, 'day'),
-      todayCard: 'قراءة اليوم',
-      minUnit: (n) => ar(n, 'min'),
-      resumeCap: 'متابعة القراءة', resumeClear: 'إزالة العلامة',
+      chronoStart: 'تشغيل المؤقّت', pillLabel: 'القراءة جارية، اضغط للإيقاف',
+      streak: (n) => arRun(n) + ' من القراءة',
+      resumeCap: 'متابعة القراءة',
+      memoCap: 'متابعة الحفظ', memoCount: (n) => arCount(n, 'surah') + ' قيد الحفظ',
+      revCap: 'المراجعة', revResumeCap: 'متابعة المراجعة',
+      startCap: 'ابدأ الحفظ', startSub: 'اختر سورة من القائمة',
+      ofN: (i, n) => arNum(i) + ' من ' + arNum(n),
       verseN: (v) => 'الآية ' + arNum(v),
       undo: 'تراجع',
       surahsTitle: 'السور',
       surahsSub: (a, b) => arNum(a) + ' من ' + arNum(b) + ' سورة محفوظة',
-      filters: { all: 'الكل', l: 'محفوظة', p: 'قيد الحفظ' },
+      filters: { all: 'الكل', p: 'قيد الحفظ', l: 'محفوظة' },
       sorts: { mushaf: 'المصحف', length: 'الأقصر', status: 'الحالة' },
       sortLabel: 'الترتيب',
-      searchPh: 'ابحث: اسم أو رقم…', clearSearch: 'مسح البحث',
+      searchPh: 'اسم السورة أو رقمها', clearSearch: 'مسح البحث',
       status: { l: 'محفوظة', p: 'قيد الحفظ', none: 'لم تبدأ' },
-      statusLegend: 'اضغط الدائرة بجانب السورة: مرة = قيد الحفظ، مرتين = محفوظة',
+      statusSeg: { l: 'محفوظة', p: 'قيد الحفظ', none: 'لم تبدأ' },
+      statusLegend: 'اضغط الدائرة بجانب السورة لتغيير حالتها:',
       versesCount: (n) => arNum(n) + ' ' + ar(n, 'verse'),
       meccan: 'مكية', medinan: 'مدنية',
       statusBtn: (name, st) => 'حالة سورة ' + name + ': ' + st,
       statusChanged: (name, st) => name + ': ' + st,
       openSurah: (name) => 'افتح سورة ' + name,
-      emptyCat: 'لا سور في هذه الفئة بعد. اضغط الدائرة بجانب السورة: مرة = قيد الحفظ، مرتين = محفوظة',
+      emptyCat: 'لا سور هنا بعد. في قائمة «الكل» اضغط الدائرة بجانب السورة: مرة = قيد الحفظ، مرتين = محفوظة.',
       noResults: 'لا نتائج لهذا البحث',
-      back: 'السور',
-      readerHint: 'اضغط على آية لوضع علامة الاستئناف',
+      readerHint: 'اضغط على آية لتضع العلامة عندها',
       bmSet: (name, v) => 'العلامة: ' + name + '، الآية ' + arNum(v),
-      gotoPh: 'آية…', gotoLabel: 'الانتقال إلى آية',
+      bmHere: 'العلامة موضوعة هنا', bmRemove: 'إزالة', bmRemoved: 'أُزيلت العلامة',
+      gotoLabel: 'الانتقال إلى آية', gotoPh: 'رقم',
       gotoBm: (v) => 'إلى العلامة، الآية ' + arNum(v),
-      reviewThis: 'راجِعها مخفيّة',
       nextSurah: 'السورة التالية',
       statusRow: 'حالة السورة',
       revTitle: 'المراجعة',
-      revLead: 'سورة من محفوظاتك — تُقدَّم الأبعدُ عهدًا بالمراجعة — تُعرض مخفيّة فتكشف آياتها واحدةً واحدة من حفظك',
-      revEmpty: 'لا سور محفوظة بعد. في قائمة السور اضغط الدائرة بجانب السورة مرتين (قيد الحفظ ← محفوظة) لتبدأ المراجعة',
+      revLead: 'تظهر السورة مخفيّة: اتلُ كل آية من حفظك، ثم اكشفها لتتحقّق.',
+      revEmpty: 'لا سور محفوظة بعد. في قائمة السور اضغط الدائرة بجانب السورة مرتين لتصبح محفوظة.',
       goSurahs: 'إلى قائمة السور',
-      draw: 'اختر سورة عشوائيًّا',
-      poolCount: (n) => arCount(n, 'surah') + ' في المراجعة',
-      surahCap: 'سُورَة',
+      draw: 'اختر لي سورة', drawOther: 'اختر لي سورة أخرى', resume: 'متابعة',
+      poolCount: (n) => arCount(n, 'surahL'), poolOrder: 'الأقدم مراجعةً أولًا',
       passage: (a, b) => 'الآيات ' + arNum(a) + '–' + arNum(b),
-      revHint: 'اتلُ الآية من حفظك ثم اضغطها لكشفها',
+      revHint: 'اتلُ ما بعدها من حفظك، ثم اكشفه',
       revealedOf: (i, n) => 'كُشِف ' + arNum(i) + ' من ' + arCount(n, 'verse'),
-      revDone: 'تمّت مراجعة السورة ✓', passDone: 'تمّت مراجعة المقطع ✓',
+      revealNext: (n) => 'اكشف الآية ' + arNum(n),
+      revDone: 'تمّت ✓', revDoneSR: 'تمّت المراجعة',
       revealAll: 'كشف الكل', anotherSurah: 'سورة أخرى', nextPassage: 'المقطع التالي',
-      restart: 'إعادة من البداية', closeRev: 'إنهاء',
-      confirmAbandon: 'تأكيد التخلّي؟', confirmAbandonLong: 'اضغط مجددًا للتخلّي عن هذه المراجعة',
+      restart: 'من البداية', closeRev: 'إنهاء',
       revReplaced: 'استُبدلت المراجعة السابقة',
       maskedVerse: (n) => 'الآية ' + arNum(n) + ' مخفية، اضغط لكشفها',
-      statsTitle: 'الإحصاء', statsSub: 'رحلتك مع المصحف',
-      learnedCap: 'سور محفوظة', of114: (n) => 'من ' + arNum(n) + ' سورة',
-      versesShare: (a, b, p) => arCount(a, 'verse') + ' من ' + arNum(b) + '، ' + arNum(p) + '٪ من المصحف',
-      inProgress: (n) => arNum(n) + ' قيد الحفظ',
-      totalCap: 'إجمالي وقت القراءة',
-      hoursMins: (h, m) => ar(h, 'hour') + (m ? ' و' + arCount(m, 'min') : ''),
-      minsOnly: (m) => ar(m, 'min'),
-      streakCap: 'سلسلة الأيام',
-      streakSub: (n, best) => ar(n, 'dayRun') + '، الأطول ' + arNum(best),
+      statsTitle: 'الإحصاء',
+      learnedCap: 'سور محفوظة', of114: '/ ١١٤',
+      streakCap: 'أيام متتالية', record: (n) => 'الأطول ' + arNum(n),
+      totalCap: 'مجموع القراءة',
+      shareCap: 'المحفوظ من المصحف', pct: (p) => arNum(p) + '٪',
+      versesShare: (a, b) => arCount(a, 'verse') + ' من ' + arNum(b),
       weekCap: 'آخر ٧ أيام',
-      histDays: 'الأيام الأخيرة', histWeeks: 'الأسابيع الأخيرة',
+      goalLine: (d) => 'الهدف اليومي: ' + d,
+      histCap: 'السجلّ', histDays: 'الأيام', histWeeks: 'الأسابيع',
       thisWeek: 'هذا الأسبوع', weekOf: (d) => 'أسبوع ' + d,
-      noReading: 'لا قراءة بعد — ابدأ جلستك الأولى من الرئيسية', noReadDay: 'لا قراءة',
-      goalLine: 'الهدف',
-      setTitle: 'الإعدادات', setSub: 'المظهر والقراءة والبيانات والتحديث',
+      noReading: 'لا قراءة بعد', noReadDay: 'لا قراءة',
+      setTitle: 'الإعدادات',
       grpLook: 'المظهر', grpReading: 'القراءة', grpData: 'البيانات', grpApp: 'التطبيق',
       themeRow: 'الوضع', themeNight: 'ليلي', themeDay: 'نهاري',
       langRow: 'اللغة',
       goalCap: 'الهدف اليومي', goalUnit: (n) => ar(n, 'min'),
       goalDec: 'إنقاص الهدف', goalInc: 'زيادة الهدف',
       textSize: 'حجم نص المصحف', qsDec: 'تصغير النص', qsInc: 'تكبير النص',
-      tajRow: 'تجويد ملوّن', tajOff: 'عادي', tajOn: 'ملوّن',
-      tajNote: 'تلوين تقريبي مُولَّد آليًّا (مفتوح المصدر) — للاستئناس، لا يُغني عن التلقّي',
+      tajRow: 'تجويد ملوّن', tajOff: 'لا', tajOn: 'نعم',
+      tajNote: 'تلوين تقريبي مُولَّد آليًّا، للاستئناس فقط: لا يُغني عن التلقّي.',
       tajFail: 'تعذّر تحميل بيانات التجويد',
       tajLegend: {
         m2: 'مدّ حركتان', m4: 'مدّ ٤–٥ حركات', m6: 'مدّ ٦ (لازم)',
         gh: 'غنّة وإدغام وإخفاء وإقلاب', ql: 'قلقلة', sl: 'لا يُنطق'
       },
-      exportBtn: 'تصدير نسخة احتياطية', exportNote: 'ملف JSON يحوي جلساتك وحالات السور',
-      lastExport: (d) => 'آخر نسخة: ' + d, exportOk: 'تم تصدير النسخة',
+      exportBtn: 'تصدير نسخة احتياطية',
+      lastExport: (d) => 'آخر نسخة: ' + d, noExport: 'جلساتك وحالات السور في ملف واحد', exportOk: 'تم تصدير النسخة',
       importBtn: 'استيراد نسخة', importOk: 'تم الاستيراد', importBad: 'ملف غير صالح',
       importConfirm: (n, l, d) => 'استبدال بياناتك الحالية بهذه النسخة' + (d ? ' (' + d + ')' : '') + '؟\n' +
         (n ? arCount(n, 'session') : 'لا جلسات') + '، ' + (l ? arCount(l, 'surahL') : 'لا سور محفوظة'),
-      resetBtn: 'إعادة تعيين البيانات', resetConfirm: 'اضغط مجددًا للتأكيد',
-      resetNote: 'يمسح الجلسات وحالات السور والعلامة وسجلّ المراجعة والرقم القياسي (تبقى الإعدادات والجلسة الجارية)',
+      resetBtn: 'إعادة تعيين البيانات', resetAct: 'مسح', resetSure: 'تأكيد',
+      resetNote: 'يمسح الجلسات وحالات السور والعلامة والمراجعات. تبقى الإعدادات والجلسة الجارية.',
+      resetConfirm: 'اضغط «تأكيد» لمسح كل شيء.',
       resetDone: 'أُعيد تعيين البيانات',
       updBtn: 'البحث عن تحديث',
       updChecking: 'جارٍ التحقق…', updReloading: 'تم التحديث، إعادة التشغيل…', updInstalling: 'وُجد إصدار جديد، جارٍ التثبيت…',
@@ -146,107 +152,105 @@
       updFail: 'تعذّر التحديث، حاول لاحقًا', updOffline: 'أنت غير متصل بالإنترنت',
       updateReady: 'إصدار جديد جاهز', updateBtn: 'تحديث',
       versionRow: 'الإصدار',
+      noStorage: 'التخزين غير متاح: لن تُحفظ بياناتك',
       attribution: 'نص المصحف: مشروع تنزيل (رواية حفص عن عاصم)، الخط: مجمع الملك فهد لطباعة المصحف الشريف',
-      durS: (s) => arNum(s) + ' ث',
-      durHM: (h, m) => h > 0 ? arNum(h) + ' س' + (m ? ' ' + arNum(m) + ' د' : '') : arNum(m) + ' د'
+      durS: (s) => arNum(s) + NBSP + 'ث',
+      durHM: (h, m) => h > 0 ? arNum(h) + NBSP + 'س' + (m ? NBSP + arNum(m) + NBSP + 'د' : '') : arNum(m) + NBSP + 'د'
     },
     fr: {
-      appName: 'Wird · وِرد',
       tabs: { home: 'Accueil', surahs: 'Sourates', review: 'Révision', stats: 'Stats', settings: 'Réglages' },
-      themeBtn: 'Changer de thème', langBtn: 'العربية',
-      todayCap: 'Aujourd’hui',
-      ofGoal: (g) => 'sur un objectif de ' + g + NBSP + 'min',
+      themeBtn: 'Changer de thème', langBtn: 'العربية', back: 'Retour',
+      displayBtn: 'Options d’affichage', testBtn: 'Réviser de mémoire (texte masqué)', testLong: 'Réviser de mémoire',
+      ofGoal: (g) => 'sur ' + g + NBSP + 'min aujourd’hui',
       goalDone: 'Objectif du jour atteint ✓',
-      sessionLbl: (c) => 'Cette séance · ' + c,
-      saved: (d) => 'Session enregistrée · ' + d,
-      tooShort: 'Session trop courte, non enregistrée',
+      sessionLbl: (d) => 'dont ' + d + ' cette séance',
+      saved: (d) => 'Séance enregistrée · ' + d,
+      tooShort: 'Séance trop courte, non enregistrée',
       staleRun: (d) => 'Le chrono tourne depuis ' + d + '. Combien as-tu vraiment lu' + NBSP + '?',
       keepSome: 'Saisir la durée', keepAll: 'Tout garder', discardRun: 'Ignorer',
-      askMin: 'Minutes réellement lues' + NBSP + '?', discarded: 'Session ignorée',
+      askMin: 'Minutes réellement lues' + NBSP + '?', discarded: 'Séance ignorée',
       start: 'Commencer', stop: 'Arrêter',
-      recordingSR: 'Enregistrement de la lecture démarré',
-      pillLabel: 'Lecture en cours, touche pour arrêter',
-      streakCard: (n) => fr(n, 'jour de lecture consécutif', 'jours de lecture consécutifs'),
-      dayUnit: () => '',
-      todayCard: 'de lecture aujourd’hui',
-      minUnit: () => 'min',
-      resumeCap: 'Reprendre la lecture', resumeClear: 'Retirer le signet',
+      recordingSR: 'Chrono démarré',
+      chronoStart: 'Démarrer le chrono', pillLabel: 'Chrono en cours, touche pour arrêter',
+      streak: (n) => n + ' ' + fr(n, 'jour de lecture', 'jours de lecture consécutifs'),
+      resumeCap: 'Reprendre la lecture',
+      memoCap: 'Continuer à mémoriser', memoCount: (n) => n + ' ' + fr(n, 'sourate', 'sourates') + ' en cours',
+      revCap: 'Réviser', revResumeCap: 'Reprendre la révision',
+      startCap: 'Commencer à mémoriser', startSub: 'Choisis une sourate',
+      ofN: (i, n) => i + ' sur ' + n,
       verseN: (v) => 'verset ' + v,
       undo: 'Annuler',
       surahsTitle: 'Sourates',
-      surahsSub: (a, b) => a + NBSP + fr(a, 'sourate mémorisée', 'sourates mémorisées') + ' sur ' + b,
-      filters: { all: 'Toutes', l: 'Mémorisées', p: 'En cours' },
-      sorts: { mushaf: 'Mushaf', length: 'Plus courtes', status: 'Par état' },
+      surahsSub: (a, b) => a + ' ' + fr(a, 'mémorisée', 'mémorisées') + ' sur ' + b,
+      filters: { all: 'Toutes', p: 'En cours', l: 'Mémorisées' },
+      sorts: { mushaf: 'Mushaf', length: 'Courtes', status: 'État' },
       sortLabel: 'Tri',
-      searchPh: 'Rechercher' + NBSP + ': nom ou numéro…', clearSearch: 'Effacer la recherche',
-      status: { l: 'mémorisée', p: 'en cours', none: 'non commencée' },
-      statusLegend: 'Touche le cercle à droite d’une sourate' + NBSP + ': une fois = en cours, deux fois = mémorisée',
+      searchPh: 'Nom ou numéro de sourate', clearSearch: 'Effacer la recherche',
+      status: { l: 'mémorisée', p: 'en cours', none: 'à apprendre' },
+      statusSeg: { l: 'Mémorisée', p: 'En cours', none: 'À apprendre' },
+      statusLegend: 'Touche le cercle d’une sourate pour changer son état' + NBSP + ':',
       versesCount: (n) => n + NBSP + fr(n, 'verset', 'versets'),
       meccan: 'mecquoise', medinan: 'médinoise',
-      statusBtn: (name, st) => 'Statut de la sourate ' + name + NBSP + ': ' + st,
+      statusBtn: (name, st) => 'État de la sourate ' + name + NBSP + ': ' + st,
       statusChanged: (name, st) => name + NBSP + ': ' + st,
       openSurah: (name) => 'Ouvrir la sourate ' + name,
-      emptyCat: 'Aucune sourate dans cette catégorie. Touche le cercle à droite d’une sourate' + NBSP + ': une fois = en cours, deux fois = mémorisée',
+      emptyCat: 'Aucune sourate ici pour l’instant. Dans «' + NBSP + 'Toutes' + NBSP + '», touche le cercle d’une sourate' + NBSP + ': une fois = en cours, deux fois = mémorisée.',
       noResults: 'Aucun résultat pour cette recherche',
-      back: 'Sourates',
-      readerHint: 'Touche un verset pour poser le signet de reprise',
+      readerHint: 'Touche un verset pour y poser ton signet',
       bmSet: (name, v) => 'Signet' + NBSP + ': ' + name + ' · verset ' + v,
-      gotoPh: 'Verset…', gotoLabel: 'Aller au verset',
+      bmHere: 'Ton signet est ici', bmRemove: 'Retirer', bmRemoved: 'Signet retiré',
+      gotoLabel: 'Aller au verset', gotoPh: 'N°',
       gotoBm: (v) => 'Au signet · verset ' + v,
-      reviewThis: 'Réviser (masqué)',
       nextSurah: 'Sourate suivante',
-      statusRow: 'Statut de la sourate',
+      statusRow: 'État de la sourate',
       revTitle: 'Révision',
-      revLead: 'Une sourate parmi tes mémorisées — de préférence celle que tu n’as pas revue depuis le plus longtemps — s’affiche masquée' + NBSP + ': révèle ses versets un à un, de mémoire',
-      revEmpty: 'Aucune sourate mémorisée pour l’instant. Dans Sourates, touche deux fois le cercle à droite d’une sourate (en cours → mémorisée).',
+      revLead: 'Une sourate s’affiche masquée. Récite chaque verset de mémoire, puis révèle-le pour vérifier.',
+      revEmpty: 'Aucune sourate mémorisée pour l’instant. Dans la liste, touche deux fois le cercle d’une sourate pour la marquer mémorisée.',
       goSurahs: 'Voir les sourates',
-      draw: 'Tirer une sourate',
-      poolCount: (n) => n + ' ' + fr(n, 'sourate', 'sourates') + ' en révision',
-      surahCap: 'SOURATE',
-      passage: (a, b) => 'Versets ' + a + '–' + b,
-      revHint: 'Récite le verset de mémoire puis touche-le pour le révéler',
-      revealedOf: (i, n) => i + ' sur ' + n + ' ' + fr(n, 'verset révélé', 'versets révélés'),
-      revDone: 'Sourate révisée ✓', passDone: 'Passage révisé ✓',
+      draw: 'Tirer une sourate', drawOther: 'Tirer une autre sourate', resume: 'Reprendre',
+      poolCount: (n) => n + ' ' + fr(n, 'sourate mémorisée', 'sourates mémorisées'), poolOrder: 'les moins revues d’abord',
+      passage: (a, b) => 'versets ' + a + '–' + b,
+      revHint: 'Récite la suite de mémoire, puis révèle-la',
+      revealedOf: (i, n) => i + ' ' + fr(i, 'verset révélé', 'versets révélés') + ' sur ' + n,
+      revealNext: (n) => 'Révéler le verset ' + n,
+      revDone: 'Révisée ✓', revDoneSR: 'Révision terminée',
       revealAll: 'Tout révéler', anotherSurah: 'Autre sourate', nextPassage: 'Passage suivant',
       restart: 'Recommencer', closeRev: 'Terminer',
-      confirmAbandon: 'Abandonner' + NBSP + '?', confirmAbandonLong: 'Touche à nouveau pour abandonner cette révision',
       revReplaced: 'Révision précédente remplacée',
       maskedVerse: (n) => 'Verset ' + n + ' masqué, touche pour le révéler',
-      statsTitle: 'Statistiques', statsSub: 'Ton chemin avec le Mushaf',
-      learnedCap: 'Sourates mémorisées', of114: (n) => 'sur ' + n,
-      versesShare: (a, b, p) => a + NBSP + fr(a, 'verset', 'versets') + ' sur ' + b + ' · ' + p + NBSP + '% du Mushaf',
-      inProgress: (n) => n + ' en cours',
-      totalCap: 'Temps total de lecture',
-      hoursMins: (h, m) => 'h' + (m ? ' ' + m + NBSP + 'min' : ''),
-      minsOnly: () => 'min',
-      streakCap: 'Série de jours',
-      streakSub: (n, best) => fr(n, 'jour consécutif', 'jours consécutifs') + ' · record ' + best,
+      statsTitle: 'Statistiques',
+      learnedCap: 'sourates mémorisées', of114: '/ 114',
+      streakCap: 'jours d’affilée', record: (n) => 'record ' + n,
+      totalCap: 'de lecture au total',
+      shareCap: 'Mushaf mémorisé', pct: (p) => p + NBSP + '%',
+      versesShare: (a, b) => a + ' ' + fr(a, 'verset', 'versets') + ' sur ' + frInt(b),
       weekCap: '7 derniers jours',
-      histDays: 'Derniers jours', histWeeks: 'Dernières semaines',
+      goalLine: (d) => 'Objectif quotidien' + NBSP + ': ' + d,
+      histCap: 'Historique', histDays: 'Jours', histWeeks: 'Semaines',
       thisWeek: 'Cette semaine', weekOf: (d) => 'Semaine du ' + d,
-      noReading: 'Pas encore de lecture — lance ta première session depuis l’accueil', noReadDay: 'aucune lecture',
-      goalLine: 'Objectif',
-      setTitle: 'Réglages', setSub: 'Apparence, lecture, données et mise à jour',
+      noReading: 'Pas encore de lecture', noReadDay: 'aucune lecture',
+      setTitle: 'Réglages',
       grpLook: 'Apparence', grpReading: 'Lecture', grpData: 'Données', grpApp: 'Application',
       themeRow: 'Mode', themeNight: 'Nuit', themeDay: 'Jour',
       langRow: 'Langue',
       goalCap: 'Objectif quotidien', goalUnit: () => 'min',
       goalDec: 'Diminuer l’objectif', goalInc: 'Augmenter l’objectif',
-      textSize: 'Taille du texte coranique', qsDec: 'Réduire le texte', qsInc: 'Agrandir le texte',
+      textSize: 'Taille du texte', qsDec: 'Réduire le texte', qsInc: 'Agrandir le texte',
       tajRow: 'Tajwid coloré', tajOff: 'Non', tajOn: 'Oui',
-      tajNote: 'Coloration indicative générée automatiquement (open source) — une aide, qui ne remplace pas l’apprentissage auprès d’un enseignant',
+      tajNote: 'Coloration automatique et indicative' + NBSP + ': elle ne remplace pas un enseignant.',
       tajFail: 'Impossible de charger le tajwid (hors ligne' + NBSP + '?)',
       tajLegend: {
         m2: 'Madd 2 temps', m4: 'Madd 4–5 temps', m6: 'Madd 6 (lāzim)',
         gh: 'Ghunna, idghām, ikhfāʾ, iqlāb', ql: 'Qalqala', sl: 'Non prononcé'
       },
-      exportBtn: 'Exporter une sauvegarde', exportNote: 'Fichier JSON avec sessions et états des sourates',
-      lastExport: (d) => 'Dernière sauvegarde' + NBSP + ': ' + d, exportOk: 'Sauvegarde exportée',
+      exportBtn: 'Exporter une sauvegarde',
+      lastExport: (d) => 'Dernière' + NBSP + ': ' + d, noExport: 'Séances et états des sourates dans un fichier', exportOk: 'Sauvegarde exportée',
       importBtn: 'Importer une sauvegarde', importOk: 'Sauvegarde importée', importBad: 'Fichier invalide',
       importConfirm: (n, l, d) => 'Remplacer tes données actuelles par cette sauvegarde' + (d ? ' du ' + d : '') + NBSP + '?\n' +
-        n + NBSP + fr(n, 'session', 'sessions') + ' · ' + l + NBSP + fr(l, 'sourate mémorisée', 'sourates mémorisées'),
-      resetBtn: 'Réinitialiser les données', resetConfirm: 'Touche à nouveau pour confirmer',
-      resetNote: 'Efface sessions, états des sourates, signet, révisions et record (les réglages et la séance en cours sont conservés)',
+        n + ' ' + fr(n, 'séance', 'séances') + ' · ' + l + ' ' + fr(l, 'sourate mémorisée', 'sourates mémorisées'),
+      resetBtn: 'Réinitialiser les données', resetAct: 'Effacer', resetSure: 'Confirmer',
+      resetNote: 'Efface séances, états des sourates, signet et révisions. Les réglages et la séance en cours restent.',
+      resetConfirm: 'Touche «' + NBSP + 'Confirmer' + NBSP + '» pour tout effacer.',
       resetDone: 'Données réinitialisées',
       updBtn: 'Rechercher une mise à jour',
       updChecking: 'Vérification…', updReloading: 'Mise à jour installée · rechargement…', updInstalling: 'Nouvelle version trouvée, installation…',
@@ -254,9 +258,10 @@
       updFail: 'Échec de la mise à jour, réessaie plus tard', updOffline: 'Tu es hors ligne',
       updateReady: 'Nouvelle version prête', updateBtn: 'Actualiser',
       versionRow: 'Version',
+      noStorage: 'Stockage indisponible' + NBSP + ': tes données ne seront pas conservées',
       attribution: 'Texte du Mushaf' + NBSP + ': projet Tanzil (riwāya Ḥafṣ ʿan ʿĀṣim) · Police' + NBSP + ': Complexe du Roi Fahd (KFGQPC)',
       durS: (s) => s + NBSP + 's',
-      durHM: (h, m) => h > 0 ? h + NBSP + 'h' + (m ? ' ' + m + NBSP + 'min' : '') : m + NBSP + 'min'
+      durHM: (h, m) => h > 0 ? h + NBSP + 'h' + (m ? NBSP + m + NBSP + 'min' : '') : m + NBSP + 'min'
     }
   };
 
@@ -279,9 +284,10 @@
       theme: 'night',
       lang: defaultLang(),
       tab: 'home',
-      runningSince: null,  // epoch_ms si une session est en cours
-      reader: null,        // { surah, verse } lecteur ouvert (survit à une relance)
-      rev: null,           // session de révision en cours (survit à une relance)
+      view: null,          // null (onglets) | 'reader' | 'session'
+      runningSince: null,  // epoch_ms si une séance est en cours
+      reader: null,        // { surah, verse } sourate ouverte (survit à une relance)
+      rev: null,           // révision en cours, même si on en est sorti
       lastExport: 0
     };
   }
@@ -294,63 +300,79 @@
   let query = '';            // recherche dans la liste
   let sortMode = 'mushaf';   // mushaf | length | status
   let listScroll = null;     // position de la liste à restaurer en fermant le lecteur
-  let readerPx = null;       // position exacte du lecteur quand on change d'onglet
-  let readerFrom = null;     // onglet d'où le lecteur a été ouvert (pour le retour)
-  let pendingVerse = null;   // { v, flash } verset vers lequel défiler après le rendu
+  let readerPos = null;      // position exacte du lecteur pendant une révision lancée depuis lui
   let revSession = null;     // { surah, from, to, revealed: bool[], manual }
-  let revScroll = 0;
+  let revDoneAt = 0;         // fin de révision : ignore le tap de trop juste après
   let recentDraws = [];
-  let drawArmed = false, drawTimer = null;
-  let savedUntil = 0;        // affichage transitoire « session enregistrée »
+  let panelOpen = false;     // options d'affichage dépliées
+  let histMode = 'days';     // historique : days | weeks
+  let pickedDay = null;      // barre touchée dans les 7 derniers jours
+  let savedUntil = 0;        // affichage transitoire « séance enregistrée »
   let savedText = '';
   let tickId = null, lastTickDay = '', prevTodaySec = null, lastStatsMin = -1;
   let resetArmed = false, resetArmedAt = 0, resetTimer = null, updTimer = null;
   let toastActs = [];
+  let storageWarned = false;
 
   function loadState() {
     const base = freshState();
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) {
-        const s = Object.assign(base, JSON.parse(raw));
-        if (!s.revCursor || typeof s.revCursor !== 'object') s.revCursor = {};
+        const old = JSON.parse(raw);
+        const s = Object.assign(base, old);
+        // une donnée abîmée ne doit jamais empêcher l'app de démarrer
+        for (const k of ['statuses', 'lastReviewed', 'revCursor']) if (!s[k] || typeof s[k] !== 'object') s[k] = {};
+        if (!Array.isArray(s.sessions)) s.sessions = [];
+        if (!STR[s.lang]) s.lang = defaultLang();
+        if (!THEME_COLOR[s.theme]) s.theme = 'night';
+        if (!(s.goalMin >= GOAL_MIN && s.goalMin <= GOAL_MAX)) s.goalMin = 20;
+        if (!(s.quranScale >= 1 && s.quranScale <= 2)) s.quranScale = 1;
+        if (TABS.indexOf(s.tab) === -1) s.tab = 'home';
+        // jusqu'à la 1.3 le lecteur et la révision vivaient dans leur onglet
+        if (!('view' in old)) s.view = s.tab === 'surahs' && s.reader ? 'reader' : s.tab === 'review' && s.rev ? 'session' : null;
+        if (s.view === 'reader' && !s.reader) s.view = null;
+        if (s.view === 'session' && !s.rev) s.view = null;
+        if (!s.view) s.reader = null;
         return s;
       }
     } catch (e) { /* stockage indisponible : on reste en mémoire */ }
     return base;
   }
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) {
+      if (!storageWarned) { storageWarned = true; setTimeout(() => toast(t().noStorage, { duration: 8000 }), 0); }
+    }
   }
 
   // ── Helpers ─────────────────────────────────────────────
   const $ = (sel) => document.querySelector(sel);
+  const appEl = $('#app'), topbarEl = $('#topbar'), bodyEl = document.getElementById('body');
   const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
   const t = () => STR[state.lang];
   const isAr = () => state.lang === 'ar';
   const arNum = (v) => String(v).replace(/[0-9]/g, (d) => AR_DIGITS[d]);
   const num = (v) => isAr() ? arNum(v) : String(v);
+  const frInt = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, '\u202F');
   const westNum = (s) => String(s).replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
-  const readerSurah = () => (state.reader ? state.reader.surah : null);
-  const readerOpen = () => state.tab === 'surahs' && !!state.reader;
+  const surahOf = (n) => QURAN.surahs[n - 1];
   const surahLabel = (s) => (isAr() ? s.name : s.tr);
   /* « Ya-Sin · Ya-Sin » : le nom français n'est répété que s'il diffère de la translittération */
-  const frNames = (s) => esc(s.tr) + (norm(s.fr) === norm(s.tr) ? '' : ' · ' + esc(s.fr));
+  const sameNames = (s) => norm(s.fr) === norm(s.tr);
   /* le point médian ressemble au zéro arabe « ٠ » : virgule arabe en arabe */
   const SEP = () => (isAr() ? '، ' : ' · ');
   const COLON = () => (isAr() ? ': ' : NBSP + ': ');
-  /* cartes à gros chiffre : en arabe le duel porte le nombre, on n'écrit pas « ٢ يومان » */
-  const nb = (n) => (isAr() && n === 2 ? '' : num(n));
 
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
   function norm(s) {
     return String(s).toLowerCase()
-      .normalize('NFD').replace(/[̀-ͯ]/g, '')           // accents latins
-      .replace(/[ً-ْٰٓـ]/g, '')          // harakāt + tatwīl
-      .replace(/[أإآٱ]/g, 'ا')                                     // hamzas → alif
-      .replace(/ى/g, 'ي').replace(/ة/g, 'ه')                       // ى→ي · ة→ه
+      .normalize('NFD').replace(/[\u0300-\u036F]/g, '')              // accents latins
+      .replace(/[\u064B-\u0655\u0670\u0640]/g, '')                    // harakāt, hamza décomposée, tatwīl
+      .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627')               // hamzas → alif
+      .replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647')      // ى→ي · ة→ه
       .replace(/['’ʻʿʾ\-\s]/g, '');
   }
   /* clé phonétique tolérante aux graphies françaises : nour, yassine, rahmane… */
@@ -372,10 +394,20 @@
     const str = h > 0 ? h + ':' + pad2(m) + ':' + pad2(s) : m + ':' + pad2(s);
     return num(str);
   }
-  /* chiffres de largeur fixe : les chiffres arabes-indiens n'ont pas tous la même chasse */
+  /* un span par chiffre. Les chiffres arabes-indiens n'ont pas tous la même chasse : les deux
+     des secondes sont en largeur fixe, sinon l'heure tremblerait à chaque tick */
   function clockHTML(sec) {
-    return fmtClock(sec).split('').map((c) => '<span class="dg' + (c === ':' ? ' sep' : '') + '">' + c + '</span>').join('');
+    const s = fmtClock(sec);
+    return s.split('').map((c, i) => '<span' + (i > s.length - 3 ? ' class="s"' : '') + '>' + c + '</span>').join('');
   }
+  /* chaque seconde, seuls les chiffres qui changent sont touchés */
+  function setClock(el, sec) {
+    if (!el) return;
+    const s = fmtClock(sec);
+    if (el.children.length !== s.length) { el.innerHTML = clockHTML(sec); return; }
+    for (let i = 0; i < s.length; i++) if (el.children[i].textContent !== s[i]) el.children[i].textContent = s[i];
+  }
+  function setText(el, txt) { if (el && el.textContent !== txt) el.textContent = txt; }
   function fmtDur(sec) {
     if (!sec) return '—';
     if (sec < 60) return t().durS(sec);
@@ -403,8 +435,7 @@
         return { g: new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-arab',
           { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(now), h: '' };
       }
-      const g = new Intl.DateTimeFormat('fr-FR',
-        { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(now);
+      const g = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(now);
       let h = '';
       try {
         h = new Intl.DateTimeFormat('fr-u-ca-islamic-umalqura',
@@ -538,202 +569,142 @@
     // la basmala est le verset 1:1 : on réutilise ses annotations
     return verseHTML(1, 1, QURAN.bismillah);
   }
-  const verseNumHTML = (n) => NBSP + '<span class="verse-num">﴿' + arNum(n) + '﴾</span>';
+  /* la police du Mushaf dessine elle-même le médaillon : le chiffre suffit */
+  const verseNumHTML = (n) => NBSP + '<span class="verse-num">' + arNum(n) + '</span>';
 
-  // ── Ornements SVG ───────────────────────────────────────
-  function star8(size, stroke, noCore) {
-    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
-      '<rect x="5.5" y="5.5" width="13" height="13" stroke="currentColor" stroke-width="' + stroke + '"></rect>' +
-      '<rect x="5.5" y="5.5" width="13" height="13" stroke="currentColor" stroke-width="' + stroke + '" transform="rotate(45 12 12)"></rect>' +
-      (noCore ? '' : '<circle cx="12" cy="12" r="2.4" stroke="currentColor" stroke-width="' + stroke + '"></circle>') + '</svg>';
-  }
-  const SVG_A = ' aria-hidden="true" focusable="false"';
-  const CHECK_SVG = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"' + SVG_A + '>' +
-    '<path d="M2.5 6.2L5 8.7l4.5-5.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
-  const PLAY_SVG = '<svg width="11" height="12" viewBox="0 0 11 12"' + SVG_A + '><path d="M1.5 1.6c0-.8.9-1.3 1.6-.9l7 4.4c.7.4.7 1.4 0 1.8l-7 4.4c-.7.4-1.6-.1-1.6-.9z" fill="currentColor"></path></svg>';
-  const STOP_SVG = '<svg width="11" height="11" viewBox="0 0 12 12"' + SVG_A + '><rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="currentColor"></rect></svg>';
-  const SUN_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"' + SVG_A + '>' +
-    '<circle cx="12" cy="12" r="4.2"></circle><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5 5l1.7 1.7M17.3 17.3L19 19M19 5l-1.7 1.7M6.7 17.3L5 19"></path></svg>';
-  const MOON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"' + SVG_A + '>' +
-    '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"></path></svg>';
-  const CHEV_SVG = '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"' + SVG_A + '><path d="M9 5l7 7-7 7"></path></svg>';
-  const REVIEW_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"' + SVG_A + '><path d="M12 3.5l2 6.5 6.5 2-6.5 2-2 6.5-2-6.5L3.5 12 10 10z"></path></svg>';
-  const SORT_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"' + SVG_A + '><path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5"></path></svg>';
+  // ── Icônes ──────────────────────────────────────────────
+  const icon = (d, size, cls) => '<svg' + (cls ? ' class="' + cls + '"' : '') + ' width="' + size + '" height="' + size +
+    '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + d + '</svg>';
+  const CHECK_SVG = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">' +
+    '<path d="M2.5 6.2L5 8.7l4.5-5.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+  const SUN_SVG = icon('<circle cx="12" cy="12" r="4.2"></circle><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5 5l1.7 1.7M17.3 17.3L19 19M19 5l-1.7 1.7M6.7 17.3L5 19"></path>', 21);
+  const MOON_SVG = icon('<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"></path>', 20);
+  const CHEV_SVG = icon('<path d="M9 5l7 7-7 7"></path>', 18, 'chev');
+  const BACK_SVG = icon('<path d="M9 5l7 7-7 7"></path>', 24, 'chev');
+  const SORT_SVG = icon('<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5"></path>', 15);
+  const STOP_SVG = '<svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor"></rect></svg>';
+  const TIMER_SVG = icon('<circle cx="12" cy="13.5" r="7.5"></circle><path d="M12 9.5v4l2.6 1.6M9.5 2.8h5"></path>', 22);
+  const DISPLAY_SVG = icon('<path d="M4 8h9.4M18.6 8H20M4 16h1.4M10.6 16H20"></path><circle cx="16" cy="8" r="2.6"></circle><circle cx="8" cy="16" r="2.6"></circle>', 22);
+  const HIDE_SVG = icon('<path d="M3.5 3.5l17 17M10.6 10.7a2 2 0 0 0 2.8 2.8M6.7 6.9C4.4 8.2 3 10.2 2.4 12c1.2 3.2 4.7 6.8 9.6 6.8 1.8 0 3.3-.5 4.7-1.2M9.7 5.5c.7-.2 1.5-.3 2.3-.3 4.9 0 8.4 3.6 9.6 6.8-.4 1.1-1.1 2.2-2 3.3"></path>', 22);
   const TAB_ICONS = {
-    home: '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"' + SVG_A + '><path d="M5 20v-7.5C5 8 8 5 12 5s7 3 7 7.5V20"></path><path d="M3 20h18"></path><path d="M12 5V3.5"></path></svg>',
-    surahs: '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"' + SVG_A + '><path d="M4 5.5C6.4 4 9.6 4 12 5.5c2.4-1.5 5.6-1.5 8 0v13c-2.4-1.5-5.6-1.5-8 0-2.4-1.5-5.6-1.5-8 0z"></path><path d="M12 5.5v13"></path></svg>',
-    review: '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"' + SVG_A + '><path d="M12 3.5l2 6.5 6.5 2-6.5 2-2 6.5-2-6.5L3.5 12 10 10z"></path></svg>',
-    stats: '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"' + SVG_A + '><path d="M5 20v-7"></path><path d="M12 20V6"></path><path d="M19 20v-10"></path></svg>',
-    settings: '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"' + SVG_A + '><path d="M4 7h9M17.5 7H20"></path><circle cx="15" cy="7" r="2.2"></circle><path d="M4 12h3M11.5 12H20"></path><circle cx="9" cy="12" r="2.2"></circle><path d="M4 17h10M18.5 17H20"></path><circle cx="16" cy="17" r="2.2"></circle></svg>'
+    home: icon('<path d="M5 20v-7.5C5 8 8 5 12 5s7 3 7 7.5V20"></path><path d="M3 20h18"></path><path d="M12 5V3.5"></path>', 23),
+    surahs: icon('<path d="M4 5.5C6.4 4 9.6 4 12 5.5c2.4-1.5 5.6-1.5 8 0v13c-2.4-1.5-5.6-1.5-8 0-2.4-1.5-5.6-1.5-8 0z"></path><path d="M12 5.5v13"></path>', 23),
+    review: icon('<path d="M19.6 14.5A8 8 0 1 1 18 6.7l2 2"></path><path d="M20 4.2v4.5h-4.5"></path>', 23),
+    stats: icon('<path d="M5 20v-7"></path><path d="M12 20V6"></path><path d="M19 20v-10"></path>', 23),
+    settings: icon('<path d="M4 7h8.8M17.2 7H20M4 12h2.8M11.2 12H20M4 17h9.8M18.2 17H20"></path><circle cx="15" cy="7" r="2.2"></circle><circle cx="9" cy="12" r="2.2"></circle><circle cx="16" cy="17" r="2.2"></circle>', 23)
   };
 
-  // ── Écran accueil ───────────────────────────────────────
-  /* Anneau extérieur : balaie une minute complète, comme un chronomètre.
-     Anneau intérieur : progression vers l'objectif quotidien.
-     Aucune règle CSS transform/transform-origin sur ces éléments : ils
-     portent déjà un attribut SVG transform, les deux se composeraient. */
-  const RING_R = 132, RING_C = 2 * Math.PI * RING_R;
-  const GOAL_R = 116, GOAL_C = 2 * Math.PI * GOAL_R;
-  let ringBaseMs = 0;   // lecture enregistrée aujourd'hui, hors session en cours
-  let ringRaf = 0;
-
-  function goalClass(sec) {
-    return sec >= state.goalMin * 60 ? 'done' : sec < 1 ? 'empty' : '';
+  // ── Accueil ─────────────────────────────────────────────
+  /* L'arc fait un tour par minute, d'un cran par seconde. Il ne s'affiche que pendant une séance ;
+     l'objectif du jour est la petite barre sous l'heure. */
+  const RING_R = 117, RING_C = 2 * Math.PI * RING_R;
+  function ringDash(today) {
+    const s = today % 60 || (today > 0 ? 60 : 0);
+    return (RING_C * s / 60).toFixed(2) + ' ' + RING_C.toFixed(2);
   }
-  function goalOffset(sec) {
-    return GOAL_C * (1 - Math.min(1, sec / (state.goalMin * 60)));
-  }
-  function todayStartMs() { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
-  function minuteFrac() {
-    let ms = ringBaseMs;
-    if (state.runningSince) ms += Math.max(0, Date.now() - Math.max(state.runningSince, todayStartMs()));
-    return (ms % 60000) / 60000;
-  }
-  function setRing(frac) {
-    const arc = $('#ring-sec');
-    if (arc) arc.setAttribute('stroke-dashoffset', (RING_C * (1 - frac)).toFixed(2));
-    const head = $('#ring-head');
-    if (head) head.setAttribute('transform', 'rotate(' + (frac * 360).toFixed(2) + ' 141 141)');
-  }
-  const reducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-
-  /* animation continue de l'arc tant que le chrono tourne et que l'accueil est visible */
-  function startRing() {
-    ringBaseMs = (dayTotals()[dayKey(new Date())] || 0) * 1000;
-    cancelAnimationFrame(ringRaf);
-    ringRaf = 0;
-    setRing(minuteFrac());
-    if (!state.runningSince || reducedMotion()) return;
-    const frame = () => {
-      if (!state.runningSince || state.tab !== 'home' || document.hidden || !$('#ring-sec')) { ringRaf = 0; return; }
-      setRing(minuteFrac());
-      ringRaf = requestAnimationFrame(frame);
-    };
-    ringRaf = requestAnimationFrame(frame);
-  }
+  const goalWidth = (today) => Math.round(Math.min(1, today / (state.goalMin * 60)) * 1000) / 10 + '%';
 
   function ringLabel(today) {
-    if (state.runningSince) return { text: t().sessionLbl(fmtClock(runningElapsed())), ok: false };
-    if (Date.now() < savedUntil) return { text: savedText, ok: true };
+    const run = runningElapsed();
+    // une séance d'une minute au moins, et ce n'est pas la première du jour : on précise sa part
+    if (run >= 60 && today - run >= 60) return { text: t().sessionLbl(fmtDur(run)), ok: false };
+    if (!run && Date.now() < savedUntil) return { text: savedText, ok: true };
     if (today >= state.goalMin * 60) return { text: t().goalDone, ok: true };
     return { text: t().ofGoal(state.goalMin), ok: false };
   }
+  const streakText = (totals) => { const n = streakOf(totals); return n ? t().streak(n) : ''; };
 
-  function resumeCardHTML() {
+  function rowHTML(action, cap, main) {
+    return '<button class="row" data-action="' + action + '"><span class="row-txt"><span class="cap">' + cap + '</span>' +
+      '<span class="row-main">' + esc(main) + '</span></span>' + CHEV_SVG + '</button>';
+  }
+  const withStatus = (st) => QURAN.surahs.filter((s) => state.statuses[s.n] === st);
+  const revPending = () => !!revSession && !revComplete();
+
+  /* lire, mémoriser, réviser : chaque suite possible est à un tap */
+  function homeRowsHTML() {
+    const out = [];
     const bm = state.bookmark;
-    if (!bm || !QURAN.surahs[bm.surah - 1]) return '';
-    const s = QURAN.surahs[bm.surah - 1];
-    return '<div class="resume-card">' +
-      '<button class="resume-main" data-action="resume">' +
-        '<span class="resume-glyph">' + star8(18, 1.2) + '</span>' +
-        '<span class="resume-txt">' +
-          '<span class="resume-cap">' + t().resumeCap + '</span>' +
-          '<span class="resume-name">' + esc(surahLabel(s)) + SEP() + t().verseN(bm.verse) + '</span>' +
-        '</span>' + CHEV_SVG +
-      '</button>' +
-      '<button class="resume-x" data-action="clear-bookmark" aria-label="' + esc(t().resumeClear) + '"><span aria-hidden="true">×</span></button>' +
-    '</div>';
+    if (bm && surahOf(bm.surah)) out.push(rowHTML('resume', t().resumeCap, surahLabel(surahOf(bm.surah)) + SEP() + t().verseN(bm.verse)));
+    const prog = withStatus('p'), pool = revPool();
+    if (prog.length) out.push(rowHTML('memorize', t().memoCap, prog.length < 3 ? prog.map(surahLabel).join(SEP()) : t().memoCount(prog.length)));
+    if (revPending()) out.push(rowHTML('resume-rev', t().revResumeCap, surahLabel(surahOf(revSession.surah)) + SEP() + t().ofN(revDoneCount(), revSession.revealed.length)));
+    else if (pool.length) out.push(rowHTML('draw', t().revCap, t().poolCount(pool.length)));
+    if (!prog.length && !pool.length) out.push(rowHTML('go-surahs', t().startCap, t().startSub));
+    return out.join('');
   }
 
   function homeHTML() {
     const totals = liveTotals();
     const today = todaySec(totals);
     const running = !!state.runningSince;
-    const streak = streakOf(totals);
     const lbl = ringLabel(today);
-    const frac = (today % 60) / 60;
-    const todayMin = Math.floor(today / 60);
-    return '<section class="fade">' +
-      '<div class="home-top">' +
-        '<h1 class="home-salam">' + esc(t().appName) + '</h1>' +
-        '<div class="home-date" id="home-date">' + dateHTML() + '</div>' +
-      '</div>' +
-      '<div class="ring-wrap">' +
-        '<button class="ring-btn' + (running ? ' running' : '') + '" data-action="toggle-run">' +
-          '<svg viewBox="0 0 282 282"' + SVG_A + '>' +
-            '<circle cx="141" cy="141" r="' + RING_R + '" fill="none" stroke="var(--ring-track)" stroke-width="5"></circle>' +
-            '<circle id="ring-sec" cx="141" cy="141" r="' + RING_R + '" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" stroke-dasharray="' + RING_C.toFixed(2) + '" stroke-dashoffset="' + (RING_C * (1 - frac)).toFixed(2) + '" transform="rotate(-90 141 141)"></circle>' +
-            '<circle cx="141" cy="141" r="' + GOAL_R + '" fill="none" stroke="var(--ring-track)" stroke-width="2.5"></circle>' +
-            '<circle id="ring-goal" class="' + goalClass(today) + '" cx="141" cy="141" r="' + GOAL_R + '" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="' + GOAL_C.toFixed(2) + '" stroke-dashoffset="' + goalOffset(today).toFixed(2) + '" transform="rotate(-90 141 141)"></circle>' +
-            '<g id="ring-head" class="' + (running ? 'live' : '') + '" transform="rotate(' + (frac * 360).toFixed(2) + ' 141 141)">' +
-              '<circle class="ring-head-glow" cx="141" cy="9" r="9"></circle>' +
-              '<circle cx="141" cy="9" r="4.5" fill="var(--accent)"></circle>' +
-            '</g>' +
+    return '<section class="home' + (running ? ' running' : '') + '" id="home">' +
+      '<h1 class="sr-only">' + t().tabs.home + '</h1>' +
+      '<p class="home-date" id="home-date">' + dateHTML() + '</p>' +
+      '<div class="home-run">' +
+        '<p class="sr-only" id="today-sr"></p>' +
+        '<div class="ring" data-action="toggle-run" aria-hidden="true">' +
+          '<svg viewBox="0 0 240 240" focusable="false">' +
+            '<circle class="ring-track" cx="120" cy="120" r="' + RING_R + '"></circle>' +
+            '<circle class="ring-arc" id="ring-sec" cx="120" cy="120" r="' + RING_R + '" stroke-dasharray="' + ringDash(today) + '" transform="rotate(-90 120 120)"></circle>' +
           '</svg>' +
-          '<span class="ring-center">' +
-            '<span class="ring-cap">' + t().todayCap + '</span>' +
-            '<span class="ring-time" id="clock">' + clockHTML(today) + '</span>' +
-            '<span class="ring-label' + (lbl.ok ? ' ok' : '') + '" id="ring-label">' + esc(lbl.text) + '</span>' +
-            '<span class="ring-cta">' + (running ? STOP_SVG : PLAY_SVG) + '<span>' + (running ? t().stop : t().start) + '</span></span>' +
-          '</span>' +
-        '</button>' +
+          '<div class="ring-in">' +
+            '<span class="ring-time clk' + (today >= 3600 ? ' long' : '') + '" id="clock">' + clockHTML(today) + '</span>' +
+            '<span class="goal" id="goal"><i></i></span>' +
+            '<span class="ring-label" id="ring-label">' + esc(lbl.text) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<button class="btn run-btn" id="run-btn" data-action="toggle-run"></button>' +
       '</div>' +
-      resumeCardHTML() +
-      '<div class="stat-row">' +
-        '<div class="stat-card"><div class="stat-glyph">' + star8(14, 1.2) + '</div>' +
-          '<div class="stat-num"><b id="streak-num">' + nb(streak) + '</b> <span id="streak-unit">' + t().dayUnit(streak) + '</span></div>' +
-          '<div class="stat-cap" id="streak-cap">' + t().streakCard(streak) + '</div></div>' +
-        '<div class="stat-card"><div class="stat-glyph">' + star8(14, 1.2) + '</div>' +
-          '<div class="stat-num"><b id="today-min">' + nb(todayMin) + '</b> <span id="today-unit">' + t().minUnit(todayMin) + '</span></div>' +
-          '<div class="stat-cap">' + t().todayCard + '</div></div>' +
-      '</div>' +
+      homeRowsHTML() +
+      '<p class="home-streak" id="streak">' + streakText(totals) + '</p>' +
     '</section>';
   }
 
-  /* met à jour l'accueil en place (aucun re-rendu, donc aucun fondu) */
-  function patchHome() {
-    const btn = $('.ring-btn');
-    if (!btn) { renderBody(true); return; }
-    const totals = liveTotals();
+  /* met à jour l'accueil en place, sans rien recréer */
+  function patchHome(totals) {
+    const home = $('#home');
+    if (!home) return;
+    totals = totals || liveTotals();
     const today = todaySec(totals);
     const running = !!state.runningSince;
-    const streak = streakOf(totals);
-    const todayMin = Math.floor(today / 60);
-    btn.classList.toggle('running', running);
-    const head = $('#ring-head');
-    if (head) head.setAttribute('class', running ? 'live' : '');
-    $('#clock').innerHTML = clockHTML(today);
-    const hd = $('#home-date');
-    if (hd) hd.innerHTML = dateHTML();
-    const lbl = ringLabel(today);
-    const lb = $('#ring-label');
-    lb.textContent = lbl.text;
-    lb.classList.toggle('ok', lbl.ok);
-    btn.querySelector('.ring-cta').innerHTML = (running ? STOP_SVG : PLAY_SVG) + '<span>' + (running ? t().stop : t().start) + '</span>';
-    const goal = $('#ring-goal');
-    goal.setAttribute('stroke-dashoffset', goalOffset(today).toFixed(2));
-    goal.setAttribute('class', goalClass(today));
-    $('#streak-num').textContent = nb(streak);
-    $('#streak-unit').textContent = t().dayUnit(streak);
-    $('#streak-cap').textContent = t().streakCard(streak);
-    $('#today-min').textContent = nb(todayMin);
-    $('#today-unit').textContent = t().minUnit(todayMin);
-    startRing();
+    home.classList.toggle('running', running);
+    const clock = $('#clock');
+    setClock(clock, today);
+    clock.classList.toggle('long', today >= 3600);
+    $('#ring-sec').setAttribute('stroke-dasharray', ringDash(today));
+    const lbl = ringLabel(today), el = $('#ring-label');
+    setText(el, lbl.text);
+    el.classList.toggle('ok', lbl.ok);
+    const goal = $('#goal'), w = goalWidth(today);
+    if (goal.firstChild.style.width !== w) goal.firstChild.style.width = w;
+    goal.classList.toggle('done', today >= state.goalMin * 60);
+    const btn = $('#run-btn');
+    btn.classList.toggle('quiet', running);
+    if (btn.dataset.on !== String(running)) {
+      btn.dataset.on = String(running);
+      btn.innerHTML = (running ? STOP_SVG : '') + '<span>' + (running ? t().stop : t().start) + '</span>';
+    }
+    setText($('#streak'), streakText(totals));
+    setText($('#today-sr'), t().durHM(0, Math.floor(today / 60)) + ' ' + t().ofGoal(state.goalMin));
   }
 
-  // ── Écran sourates (liste) ──────────────────────────────
-  function surahMeta(s) {
-    const kind = s.medinan ? t().medinan : t().meccan;
-    if (isAr()) return t().versesCount(s.verses.length) + SEP() + kind;
-    return esc(s.fr) + ' · ' + t().versesCount(s.verses.length) + ' · ' + kind;
-  }
+  // ── Liste des sourates ──────────────────────────────────
+  const dotHTML = (st) => '<span class="dot ' + (st || '') + '">' + (st === 'l' ? CHECK_SVG : '') + '</span>';
 
   function surahRowHTML(s) {
     const st = state.statuses[s.n] || '';
-    const learned = st === 'l';
-    const title = isAr()
-      ? '<span class="surah-name" lang="ar" dir="rtl">' + esc(s.name) + '</span>'
-      : '<span class="surah-title"><span class="surah-tr">' + esc(s.tr) + '</span><span class="surah-name" lang="ar" dir="rtl">' + esc(s.name) + '</span></span>';
-    return '<div class="surah-row" data-row="' + s.n + '">' +
-      '<div class="num-badge' + (learned ? ' on' : '') + (s.n >= 100 ? ' n3' : '') + '" data-action="open-surah" data-n="' + s.n + '" aria-hidden="true">' +
-        star8(40, 1, true) + '<span>' + num(s.n) + '</span></div>' +
-      '<div class="surah-main" data-action="open-surah" data-n="' + s.n + '" role="button" tabindex="0" aria-label="' + esc(t().openSurah(surahLabel(s))) + '">' +
-        title + '<span class="surah-meta">' + surahMeta(s) + '</span>' +
+    const meta = (isAr() || sameNames(s) ? '' : esc(s.fr) + ' · ') + t().versesCount(s.verses.length);
+    return '<div class="srow" data-row="' + s.n + '">' +
+      '<div class="srow-n" data-action="open-surah" data-n="' + s.n + '" aria-hidden="true">' + num(s.n) + '</div>' +
+      '<div class="srow-main" data-action="open-surah" data-n="' + s.n + '" role="button" tabindex="0" aria-label="' + esc(t().openSurah(surahLabel(s))) + '">' +
+        '<span class="srow-name">' + esc(surahLabel(s)) + '</span>' +
+        (isAr() ? '<span></span>' : '<span class="srow-ar" lang="ar" dir="rtl">' + esc(s.name) + '</span>') +
+        '<span class="srow-meta">' + meta + '</span>' +
       '</div>' +
-      '<button class="status-btn" data-action="cycle" data-n="' + s.n + '" aria-label="' +
-        esc(t().statusBtn(surahLabel(s), t().status[st || 'none'])) + '">' +
-        '<span class="status-dot ' + st + '">' + (learned ? CHECK_SVG : '') + '</span>' +
-      '</button>' +
+      '<button class="st" data-action="cycle" data-n="' + s.n + '" aria-label="' +
+        esc(t().statusBtn(surahLabel(s), t().status[st || 'none'])) + '">' + dotHTML(st) + '</button>' +
     '</div>';
   }
 
@@ -749,180 +720,126 @@
     let arr = QURAN.surahs.filter((s) => filter === 'all' || state.statuses[s.n] === filter);
     const raw = query.trim();
     const q = norm(raw);
+    const qn = westNum(raw);
+    const byNumber = /^\d+$/.test(qn);
+    const fq = q ? fk(raw) : '';
     if (q) {
-      const qn = westNum(raw);
-      const fq = fk(raw);
       arr = arr.filter((s) =>
         norm(s.name).includes(q) || norm(s.tr).includes(q) || norm(s.fr).includes(q) ||
         (fq && (fk(s.tr).includes(fq) || trBase(s).includes(fq) || fk(s.fr).includes(fq))) ||
-        (/^\d+$/.test(qn) && String(s.n).startsWith(qn)));
+        (byNumber && String(s.n).startsWith(qn)));
     }
     if (sortMode === 'length') {
       arr = arr.slice().sort((a, b) => a.verses.length - b.verses.length || a.n - b.n);
     } else if (sortMode === 'status') {
-      const rank = { l: 0, p: 1, '': 2 };
+      const rank = { p: 0, l: 1, '': 2 };       // ce qu'on est en train d'apprendre d'abord
       arr = arr.slice().sort((a, b) =>
         rank[state.statuses[a.n] || ''] - rank[state.statuses[b.n] || ''] || a.n - b.n);
     }
-    if (q && !/^\d+$/.test(westNum(raw))) {
-      const fq = fk(raw);
-      arr = arr.slice().sort((a, b) => qRank(a, fq) - qRank(b, fq));
-    }
+    if (q && !byNumber) arr = arr.slice().sort((a, b) => qRank(a, fq) - qRank(b, fq));
     return arr;
   }
 
   function surahListHTML() {
     const rows = filteredSurahs();
-    if (!rows.length) {
-      return '<div class="empty"><span class="empty-glyph">' + star8(26, 1.2) + '</span><p>' +
-        (query.trim() ? t().noResults : t().emptyCat) + '</p></div>';
-    }
+    if (!rows.length) return '<p class="empty">' + (query.trim() ? t().noResults : t().emptyCat) + '</p>';
     return rows.map(surahRowHTML).join('');
   }
+  function refreshList() { const l = $('#surah-list'); if (l) l.innerHTML = surahListHTML(); }
 
   function surahsHTML() {
-    if (state.reader) return readerHTML();
-    const chips = ['all', 'l', 'p'].map((f) =>
-      '<button class="chip' + (filter === f ? ' on' : '') + '" data-action="filter" data-f="' + f + '" aria-pressed="' + (filter === f) + '">' + t().filters[f] + '</button>'
-    ).join('') +
-      '<button class="chip sort" data-action="sort-next" aria-label="' + esc(t().sortLabel + COLON() + t().sorts[sortMode]) + '">' + SORT_SVG + '<span>' + t().sorts[sortMode] + '</span></button>';
+    const flt = ['all', 'p', 'l'].map((f) =>
+      '<button class="flt' + (filter === f ? ' on' : '') + '" data-action="filter" data-f="' + f + '" aria-pressed="' + (filter === f) + '">' + t().filters[f] + '</button>'
+    ).join('');
     const legend = Object.keys(state.statuses).length ? '' :
-      '<div class="status-legend"><span class="lg-dot"></span><span class="lg-dot p"></span><span class="lg-dot l">' + CHECK_SVG + '</span>' +
-      '<span>' + t().statusLegend + '</span></div>';
-    return '<section class="fade">' +
-      '<div class="scr-head compact"><h1 class="scr-title">' + t().surahsTitle + '</h1>' +
-      '<div class="scr-sub" id="learned-sub">' + t().surahsSub(learnedCount(), 114) + '</div></div>' +
+      '<div class="legend">' + t().statusLegend + '<div class="legend-keys">' +
+        [['', 'none'], ['p', 'p'], ['l', 'l']].map((x) => '<span>' + dotHTML(x[0]) + t().status[x[1]] + '</span>').join('') +
+      '</div></div>';
+    return '<section>' +
+      '<div class="scr-head"><h1 class="title">' + t().surahsTitle + '</h1>' +
+        '<p class="sub" id="learned-sub">' + t().surahsSub(learnedCount(), 114) + '</p></div>' +
       '<div class="search-wrap">' +
-        '<input type="search" class="search" data-input="search" value="' + esc(query) + '" placeholder="' + esc(t().searchPh) + '" aria-label="' + esc(t().searchPh) + '" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' +
+        '<input type="search" class="field" data-input="search" value="' + esc(query) + '" placeholder="' + esc(t().searchPh) + '" aria-label="' + esc(t().searchPh) + '" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' +
         '<button class="search-clear" data-action="clear-search" aria-label="' + esc(t().clearSearch) + '"' + (query ? '' : ' hidden') + '><span aria-hidden="true">×</span></button>' +
       '</div>' +
-      '<div class="chips">' + chips + '</div>' +
+      '<div class="filters">' + flt +
+        '<button class="flt sort" data-action="sort-next" aria-label="' + esc(t().sortLabel + COLON() + t().sorts[sortMode]) + '">' + SORT_SVG + '<span>' + t().sorts[sortMode] + '</span></button>' +
+      '</div>' +
       legend +
-      '<div class="surah-list" id="surah-list">' + surahListHTML() + '</div>' +
+      '<div id="surah-list">' + surahListHTML() + '</div>' +
     '</section>';
   }
 
-  // ── Lecture complète d'une sourate ──────────────────────
+  // ── Texte coranique : parties communes au lecteur et à la révision ──
+  function surahHeadHTML(s, sub, after) {
+    return '<header class="sh"><h1 class="sh-name" id="sh-name" lang="ar" dir="rtl" tabindex="-1">' + esc(s.name) + '</h1>' +
+      '<p class="sh-sub">' + sub + '</p>' + after + '</header>';
+  }
+  const frNames = (s) => esc(s.tr) + (sameNames(s) ? '' : ' · ' + esc(s.fr));
+  const bismHTML = (s) => (s.n !== 1 && s.n !== 9 ? '<p class="bism" lang="ar" dir="rtl">' + bismillahHTML() + '</p>' : '');
+
+  // ── Lecteur ─────────────────────────────────────────────
   function readerHTML() {
-    const s = QURAN.surahs[readerSurah() - 1];
+    const s = surahOf(state.reader.surah);
     const bm = state.bookmark;
     const st = state.statuses[s.n] || 'none';
-    const frLine = isAr() ? '' : '<div class="rev-surah-fr">' + frNames(s) + '</div>';
-    const bismillah = (s.n !== 1 && s.n !== 9)
-      ? '<div class="rev-bismillah" lang="ar">' + bismillahHTML() + '</div>' : '';
     const segs = s.verses.map((v, i) => {
       const n = i + 1;
       const marked = bm && bm.surah === s.n && bm.verse === n;
       return '<span class="verse-seg' + (marked ? ' bookmarked' : '') + '" data-action="mark-verse" data-v="' + n + '" role="button" tabindex="0"' +
         (marked ? ' aria-current="true"' : '') + '>' + verseHTML(s.n, n, v) + verseNumHTML(n) + '</span>';
     }).join(' ');
-    const next = s.n < 114 ? QURAN.surahs[s.n] : null;
-    return '<section class="fade reader">' +
-      '<div class="reader-bar">' +
-        '<button class="back-btn" data-action="back-surahs">' + CHEV_SVG + '<span>' + (readerFrom === 'home' ? t().tabs.home : t().back) + '</span></button>' +
-        '<span class="reader-bar-name" lang="ar" dir="rtl" aria-hidden="true">' + esc(s.name) + '</span>' +
-        '<button class="bar-icon" data-action="review-this" aria-label="' + esc(t().reviewThis) + '">' + REVIEW_SVG + '</button>' +
-        '<input class="goto-verse" type="text" inputmode="numeric" enterkeyhint="go" data-input="goto-verse" placeholder="' + esc(t().gotoPh) + '" aria-label="' + esc(t().gotoLabel) + '" autocomplete="off">' +
-      '</div>' +
-      '<div class="rev-frame reader-head">' +
-        '<h1 class="rev-surah-name" id="reader-title" lang="ar" dir="rtl">' + esc(s.name) + '</h1>' + frLine +
-        '<div class="rev-sep">' + star8(13, 1.2) + '</div>' +
-        '<div class="reader-tools" id="reader-tools">' + readerToolsHTML(s.n) + '</div>' +
-        '<div class="reader-hint' + (bm ? ' sr-only' : '') + '" id="reader-hint">' + t().readerHint + '</div>' +
-        bismillah +
-        '<p class="reader-text" lang="ar" dir="rtl">' + segs + '</p>' +
-        '<div class="reader-end">' +
-          '<div class="set-row reader-status"><span class="set-label">' + t().statusRow + '</span>' +
-            segHTML('set-status', [
-              { v: 'none', label: t().status.none, on: st === 'none' },
-              { v: 'p', label: t().status.p, on: st === 'p' },
-              { v: 'l', label: t().status.l, on: st === 'l' }
-            ]) + '</div>' +
-          (next ? '<button class="btn btn-gold" data-action="open-surah" data-n="' + next.n + '">' +
-            t().nextSurah + SEP() + (isAr() ? '<span lang="ar">' + esc(next.name) + '</span>' : esc(next.tr)) + '</button>' : '') +
-        '</div>' +
+    const next = s.n < 114 ? surahOf(s.n + 1) : null;
+    const facts = t().versesCount(s.verses.length) + SEP() + (s.medinan ? t().medinan : t().meccan);
+    return '<section>' +
+      surahHeadHTML(s, (isAr() ? '' : frNames(s) + ' · ') + '<span class="nowrap">' + facts + '</span>', '<div class="sh-slot" id="bm-slot">' + bmSlotHTML(s.n) + '</div>') +
+      bismHTML(s) +
+      '<p class="reader-text" lang="ar" dir="rtl">' + segs + '</p>' +
+      '<div class="reader-end">' +
+        '<span class="cap" id="st-lbl">' + t().statusRow + '</span>' +
+        segHTML('set-status', ['none', 'p', 'l'].map((v) => ({ v: v, label: t().statusSeg[v], on: st === v })), 'st-lbl', 'wide') +
+        '<button class="btn" data-action="review-this">' + t().testLong + '</button>' +
+        (next ? '<button class="btn quiet" data-action="open-surah" data-n="' + next.n + '"><span>' +
+          t().nextSurah + SEP() + esc(surahLabel(next)) + '</span></button>' : '') +
       '</div>' +
     '</section>';
   }
-
-  function readerToolsHTML(n) {
+  /* sous le titre : aller au signet s'il est dans cette sourate, sinon expliquer comment en poser un */
+  function bmSlotHTML(n) {
     const bm = state.bookmark;
-    return bm && bm.surah === n ? '<button class="chip" data-action="goto-bookmark">' + esc(t().gotoBm(bm.verse)) + '</button>' : '';
+    if (bm && bm.surah === n) return '<button class="link" data-action="goto-bookmark">' + esc(t().gotoBm(bm.verse)) + '</button>';
+    return bm ? '' : t().readerHint;
   }
-  function refreshBmChip() {
-    const tools = $('#reader-tools');
-    if (tools) tools.innerHTML = readerToolsHTML(readerSurah());
-    const hint = $('#reader-hint');
-    if (hint) hint.classList.toggle('sr-only', !!state.bookmark);
-  }
-
-  function openReader(n, verse, flash) {
-    if (state.tab !== 'surahs') readerFrom = state.tab;
-    else if (!state.reader) { readerFrom = 'surahs'; listScroll = $('#body').scrollTop; }
-    // depuis le lecteur (sourate suivante) : on garde l'origine et la position de la liste
-    state.tab = 'surahs';
-    state.reader = { surah: n, verse: verse || 1 };
-    readerPx = null;
-    save();
-    pendingVerse = verse ? { v: verse, flash: !!flash } : null;
-    const hadFocus = document.activeElement && document.activeElement !== document.body;
-    renderChrome();
-    renderBody(true);
-    if (!verse) $('#body').scrollTop = 0;
-    if (hadFocus) { const h = $('#reader-title'); if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); } }
+  /* déplace le signet à l'écran (lecteur ouvert) sans recréer le texte */
+  function paintBookmark() {
+    if (state.view !== 'reader') return;
+    const n = state.reader.surah, bm = state.bookmark;
+    document.querySelectorAll('.verse-seg.bookmarked').forEach((x) => { x.classList.remove('bookmarked'); x.removeAttribute('aria-current'); });
+    const seg = bm && bm.surah === n ? verseEl(bm.verse) : null;
+    if (seg) { seg.classList.add('bookmarked'); seg.setAttribute('aria-current', 'true'); }
+    const slot = $('#bm-slot');
+    if (slot) slot.innerHTML = bmSlotHTML(n);
   }
 
-  /* toList : l'onglet Sourates ramène toujours à la liste ; le bouton retour et le glissement, à l'origine */
-  function closeReader(toList) {
-    const n = readerSurah();
-    const from = toList ? 'surahs' : readerFrom;
-    if (toList && readerFrom !== 'surahs') listScroll = null;
-    const hadFocus = document.activeElement && document.activeElement !== document.body;
-    state.reader = null;
-    readerFrom = null;
-    readerPx = null;
-    if (from && from !== 'surahs' && from !== 'reader') {
-      state.tab = from;
-      save();
-      renderChrome();
-      renderBody(true);
-      $('#body').scrollTop = 0;
-      return;
-    }
-    save();
-    renderBody(true);
-    const body = $('#body');
-    if (listScroll !== null) body.scrollTop = listScroll;
-    else {
-      const row = body.querySelector('[data-row="' + n + '"]');
-      if (row) row.scrollIntoView({ block: 'center' });
-    }
-    listScroll = null;
-    if (hadFocus) { const m = body.querySelector('[data-row="' + n + '"] .surah-main'); if (m) m.focus({ preventScroll: true }); }
-  }
+  // ── Position dans le texte ──────────────────────────────
+  const verseEl = (v) => $('#body .reader-text [data-v="' + v + '"]');
+  const bodyTop = () => bodyEl.getBoundingClientRect().top;
 
-  /* barre du lecteur collée en haut : bas de la zone masquée par la barre */
-  function readerTopInset() {
-    const bar = $('.reader-bar');
-    return bar ? bar.getBoundingClientRect().bottom + 6 : $('#body').getBoundingClientRect().top + 70;
-  }
   function scrollToVerse(v, flash) {
-    const body = $('#body');
-    const seg = body.querySelector('.reader-text [data-v="' + v + '"]');
+    const seg = verseEl(v);
     if (!seg) return;
     const r = seg.getClientRects()[0] || seg.getBoundingClientRect();
-    body.scrollTop += r.top - readerTopInset() - (flash ? 60 : 0);
+    bodyEl.scrollTop += r.top - bodyTop() - (flash ? 56 : 8);
     if (flash) {
       seg.classList.remove('flash');
       void seg.offsetWidth;
       seg.classList.add('flash');
     }
   }
-  /* verset lu en haut de l'écran, mémorisé pour survivre à une relance. Les versets
-     s'enchaînent sur une même ligne : si un verset commence sur la première ligne
-     visible, c'est lui (et non la fin du précédent) qui compte. */
-  function currentReaderVerse() {
-    const top = readerTopInset();
+  /* verset lu en haut de l'écran. Les versets s'enchaînent sur une même ligne : si un
+     verset commence sur la première ligne visible, c'est lui (et non la fin du précédent) qui compte. */
+  function currentVerse() {
+    const top = bodyTop() + 6;
     const segs = document.querySelectorAll('#body .reader-text .verse-seg');
     for (let i = 0; i < segs.length; i++) {
       const rs = segs[i].getClientRects();
@@ -934,26 +851,39 @@
       if (nx && Math.abs(nx.top - vis.top) < 4) return Number(segs[i + 1].dataset.v);
       return Number(segs[i].dataset.v);
     }
-    return 1;
+    return segs.length ? Number(segs[0].dataset.v) : 1;
   }
-  let readerSaveTimer = null;
-  function trackReaderScroll() {
-    if (!readerOpen()) return;
-    clearTimeout(readerSaveTimer);
-    readerSaveTimer = setTimeout(() => {
-      if (!readerOpen()) return;
-      state.reader.verse = currentReaderVerse();
-      save();
-    }, 400);
+  /* garde le même passage sous les yeux pendant que le texte change de taille ou de forme */
+  function keepPlace(change) {
+    const seg = state.view && bodyEl.scrollTop > 0 ? verseEl(currentVerse()) : null;
+    const top = bodyTop();
+    let f = 0;
+    if (seg) { const r = seg.getBoundingClientRect(); f = (top - r.top) / r.height; }
+    const v = seg ? seg.dataset.v : null;
+    const y = bodyEl.scrollTop;
+    change();
+    const now = v && verseEl(v);
+    if (!now) { bodyEl.scrollTop = y; return; }
+    const r = now.getBoundingClientRect();
+    bodyEl.scrollTop += r.top + f * r.height - bodyTop();
+  }
+  let trackTimer = null, viewVerse = 1;      // verset lu, tenu à jour pour survivre à une rotation
+  function trackScroll() {
+    topbarEl.classList.toggle('scrolled', bodyEl.scrollTop > 4);
+    if (!state.view) return;
+    clearTimeout(trackTimer);
+    trackTimer = setTimeout(() => {
+      if (!state.view) return;
+      viewVerse = currentVerse();
+      if (state.view === 'reader') { state.reader.verse = viewVerse; save(); }
+    }, 300);
   }
 
-  // ── Écran révision ──────────────────────────────────────
-  function revPool() {
-    return QURAN.surahs.filter((s) => state.statuses[s.n] === 'l').map((s) => s.n);
-  }
+  // ── Révision ────────────────────────────────────────────
+  const revPool = () => withStatus('l').map((s) => s.n);
 
   function makeSession(n, from, manual) {
-    const len = QURAN.surahs[n - 1].verses.length;
+    const len = surahOf(n).verses.length;
     let a = 1, b = len;
     if (len > LONG_SURAH) {
       a = Math.min(Math.max(1, from || 1), len);
@@ -961,10 +891,9 @@
       b = Math.min(len, a + PASSAGE - 1);
       if (len - b < 6) b = len;          // pas de minuscule reste en fin de sourate
     }
-    const revealed = [];
-    for (let v = a; v <= b; v++) revealed.push(v === a);
-    return { surah: n, from: a, to: b, revealed: revealed, manual: !!manual };
+    return { surah: n, from: a, to: b, revealed: firstOnly(b - a + 1), manual: !!manual };
   }
+  const firstOnly = (len) => Array.from({ length: len }, (_, i) => i === 0);
   function persistRev() {
     state.rev = revSession ? {
       surah: revSession.surah, from: revSession.from, to: revSession.to, manual: revSession.manual,
@@ -974,122 +903,113 @@
   }
   function restoreRev() {
     const r = state.rev;
-    if (!r || !QURAN.surahs[r.surah - 1]) { state.rev = null; return; }
-    const len = QURAN.surahs[r.surah - 1].verses.length;
-    if (!(r.from >= 1 && r.to <= len && r.from <= r.to) || typeof r.revealed !== 'string' ||
+    revSession = null;
+    const s = r && surahOf(r.surah);
+    if (!s || !(r.from >= 1 && r.to <= s.verses.length && r.from <= r.to) || typeof r.revealed !== 'string' ||
         r.revealed.length !== r.to - r.from + 1 || (!r.manual && state.statuses[r.surah] !== 'l')) {
       state.rev = null;
+      if (state.view === 'session') state.view = state.reader ? 'reader' : null;
       return;
     }
     revSession = { surah: r.surah, from: r.from, to: r.to, manual: !!r.manual, revealed: r.revealed.split('').map((c) => c === '1') };
   }
   const revDoneCount = () => revSession.revealed.filter(Boolean).length;
   const revComplete = () => revSession.revealed.every(Boolean);
+  /* premier verset encore masqué, ou 0 */
+  const nextMasked = () => { const i = revSession.revealed.indexOf(false); return i < 0 ? 0 : revSession.from + i; };
+  const revPartial = () => !(revSession.from === 1 && revSession.to === surahOf(revSession.surah).verses.length);
 
   /* fin d'un passage ou d'une sourate : on enregistre la révision et on avance le curseur */
   function completeRev() {
-    const n = revSession.surah;
-    const len = QURAN.surahs[n - 1].verses.length;
+    const n = revSession.surah, len = surahOf(n).verses.length;
     state.lastReviewed[n] = Date.now();
     if (len > LONG_SURAH) state.revCursor[n] = revSession.to >= len ? 1 : revSession.to + 1;
-    save();
+    revDoneAt = Date.now();
+    announce(t().revDoneSR);
   }
 
-  function revActionsHTML() {
-    const s = QURAN.surahs[revSession.surah - 1];
-    const pool = revPool();
-    const others = pool.filter((n) => n !== revSession.surah).length;
-    const long = s.verses.length > LONG_SURAH;
-    const done = revComplete();
-    const b = (cls, action, label) => '<button class="btn ' + cls + '" data-action="' + action + '">' + label + '</button>';
-    let btns = '';
-    if (done) {
-      if (long && revSession.to < s.verses.length) {
-        btns += b('btn-gold', 'next-passage', t().nextPassage);
-        btns += others ? b('btn-ghost', 'draw', t().anotherSurah) : b('btn-ghost', 'close-rev', t().closeRev);
-      } else if (others) {
-        btns += b('btn-gold', 'draw', t().anotherSurah);
-      } else {
-        btns += pool.length ? b('btn-gold', 'draw', t().restart) : '';
-        btns += b('btn-ghost', 'close-rev', t().closeRev);
-      }
-    } else {
-      btns += b('btn-ghost', 'reveal-all', t().revealAll);
-      btns += others ? b('btn-ghost', 'draw', t().anotherSurah)
-        : pool.length ? b('btn-ghost', 'draw', t().restart) : b('btn-ghost', 'close-rev', t().closeRev);
-    }
-    const count = done ? (long && !(revSession.from === 1 && revSession.to === s.verses.length) ? t().passDone : t().revDone)
-      : t().revealedOf(revDoneCount(), revSession.revealed.length);
-    return '<div class="verse-count' + (done ? ' ok' : '') + '" id="rev-count" tabindex="-1">' + count + '</div>' +
-      '<div class="rev-btns">' + btns + '</div>';
-  }
-
-  function maskedSegHTML(n, v) {
-    return '<span class="verse-seg masked" data-action="reveal-verse" data-v="' + n + '" role="button" tabindex="0" aria-label="' +
-      esc(t().maskedVerse(n)) + '">' + maskVerse(v) + verseNumHTML(n) + '</span>';
-  }
-  /* masque qui garde la largeur réelle de chaque mot : aucun décalage à la révélation */
-  function maskVerse(v) {
-    return v.split(' ').map((w) => '<span class="mw" aria-hidden="true">' + esc(w) + '</span>').join(' ');
-  }
-
+  /* onglet Révision : reprendre, tirer une sourate, ou expliquer comment commencer */
   function reviewHTML() {
     const pool = revPool();
-    if (revSession && !revSession.manual && pool.indexOf(revSession.surah) === -1) { revSession = null; persistRev(); }
-
-    if (!revSession && !pool.length) {
-      return '<section class="fade rev-stage">' +
-        '<div class="rev-ornament">' + star8(44, 0.8) + '</div>' +
-        '<h1 class="scr-title">' + t().revTitle + '</h1>' +
-        '<p class="rev-lead">' + t().revEmpty + '</p>' +
-        '<div class="gap26"></div>' +
-        '<button class="btn btn-gold" data-action="go-surahs">' + t().goSurahs + '</button>' +
-      '</section>';
+    const btn = (cls, action, label) => '<button class="' + cls + '" data-action="' + action + '">' + label + '</button>';
+    let mid;
+    if (revPending()) {
+      const s = surahOf(revSession.surah);
+      mid = '<p class="stage-name" lang="ar" dir="rtl">' + esc(s.name) + '</p>' +
+        '<p class="stage-lead">' + (isAr() ? '' : esc(s.tr) + ' · ') +
+          (revPartial() ? t().passage(revSession.from, revSession.to) + SEP() : '') +
+          t().revealedOf(revDoneCount(), revSession.revealed.length) + '</p>' +
+        btn('btn', 'resume-rev', t().resume) +
+        (pool.length ? btn('link', 'draw', t().drawOther) : '');
+    } else if (pool.length) {
+      mid = '<p class="stage-lead">' + t().revLead + '</p>' + btn('btn', 'draw', t().draw) +
+        '<p class="cap">' + t().poolCount(pool.length) + (pool.length > 2 ? SEP() + t().poolOrder : '') + '</p>';
+    } else {
+      mid = '<p class="stage-lead">' + t().revEmpty + '</p>' + btn('btn', 'go-surahs', t().goSurahs);
     }
+    return '<section class="stage"><h1 class="title">' + t().revTitle + '</h1><div class="stage-mid">' + mid + '</div></section>';
+  }
 
-    if (!revSession) {
-      return '<section class="fade rev-stage">' +
-        '<div class="rev-ornament">' + star8(44, 0.8) + '</div>' +
-        '<h1 class="scr-title">' + t().revTitle + '</h1>' +
-        '<p class="rev-lead">' + t().revLead + '</p>' +
-        '<div class="gap30"></div>' +
-        '<button class="btn btn-gold" data-action="draw">' + t().draw + '</button>' +
-        '<div class="gap10"></div>' +
-        '<div class="verse-count">' + t().poolCount(pool.length) + '</div>' +
-      '</section>';
-    }
-
-    const s = QURAN.surahs[revSession.surah - 1];
-    const frLine = isAr() ? '' : '<div class="rev-surah-fr">' + frNames(s) + '</div>';
-    const partial = !(revSession.from === 1 && revSession.to === s.verses.length);
-    const bismillah = (s.n !== 1 && s.n !== 9 && revSession.from === 1)
-      ? '<div class="rev-bismillah" lang="ar">' + bismillahHTML() + '</div>' : '';
+  /* masque qui garde la largeur réelle du texte : aucun décalage à la révélation */
+  function maskedSegHTML(n, v, isNext) {
+    return '<span class="verse-seg masked' + (isNext ? ' next' : '') + '" data-action="reveal-verse" data-v="' + n + '" role="button" tabindex="0" aria-label="' +
+      esc(t().maskedVerse(n)) + '"><span class="mask" aria-hidden="true">' + esc(v) + '</span>' + verseNumHTML(n) + '</span>';
+  }
+  function sessionHTML() {
+    const s = surahOf(revSession.surah);
     const segs = [];
+    const nx = nextMasked();
     for (let n = revSession.from; n <= revSession.to; n++) {
       const v = s.verses[n - 1];
       segs.push(revSession.revealed[n - revSession.from]
         ? '<span class="verse-seg" data-v="' + n + '">' + verseHTML(s.n, n, v) + verseNumHTML(n) + '</span>'
-        : maskedSegHTML(n, v));
+        : maskedSegHTML(n, v, n === nx));
     }
-    return '<section class="fade review">' +
-      '<div class="rev-frame">' +
-        '<span class="rev-surah-cap">' + t().surahCap + '</span>' +
-        '<h1 class="rev-surah-name" lang="ar" dir="rtl">' + esc(s.name) + '</h1>' + frLine +
-        (partial ? '<div class="rev-passage">' + t().passage(revSession.from, revSession.to) + '</div>' : '') +
-        '<div class="rev-sep">' + star8(13, 1.2) + '</div>' +
-        '<div class="reader-hint">' + t().revHint + '</div>' +
-        bismillah +
-        '<p class="reader-text" lang="ar" dir="rtl">' + segs.join(' ') + '</p>' +
-      '</div>' +
-      '<div class="rev-bar" id="rev-bar">' + revActionsHTML() + '</div>' +
+    const sub = [isAr() ? '' : frNames(s), revPartial() ? t().passage(revSession.from, revSession.to) : isAr() ? t().versesCount(s.verses.length) : ''];
+    return '<section>' +
+      surahHeadHTML(s, sub.filter(Boolean).join(' · '), '<p class="sh-slot' + (revDoneCount() > 1 ? ' off' : '') + '" id="rev-hint">' + t().revHint + '</p>') +
+      (revSession.from === 1 ? bismHTML(s) : '') +
+      '<p class="reader-text" lang="ar" dir="rtl">' + segs.join(' ') + '</p>' +
     '</section>';
+  }
+
+  /* pied de la révision : une action principale sous le pouce, deux secondaires en dessous.
+     Mis à jour en place tant que ses boutons sont les mêmes : le focus et VoiceOver y restent. */
+  function renderDock() {
+    const s = surahOf(revSession.surah);
+    const canDraw = !revSession.manual && revPool().some((n) => n !== s.n);
+    const done = revComplete(), count = revDoneCount(), total = revSession.revealed.length;
+    let main, left, right;
+    if (done) {
+      const more = s.verses.length > LONG_SURAH && revSession.to < s.verses.length;
+      main = more ? ['next-passage', t().nextPassage] : canDraw ? ['draw', t().anotherSurah] : ['close-rev', t().closeRev];
+      left = ['restart-rev', t().restart];
+      right = main[0] === 'close-rev' ? null : ['close-rev', t().closeRev];
+    } else {
+      main = ['reveal-next', t().revealNext(nextMasked())];
+      left = ['reveal-all', t().revealAll];
+      right = canDraw ? ['draw', t().anotherSurah] : count > 1 ? ['restart-rev', t().restart] : null;
+    }
+    const foot = $('#foot'), shape = [main[0], left[0], right && right[0], state.lang].join(' ');
+    if (!foot.firstChild || foot.firstChild.dataset.shape !== shape) {
+      const link = (b) => (b ? '<button class="link" data-action="' + b[0] + '">' + b[1] + '</button>' : '<span></span>');
+      foot.innerHTML = '<div class="dock" data-shape="' + shape + '"><div class="prog"><i></i></div>' +
+        '<button class="btn" data-action="' + main[0] + '"></button>' +
+        '<div class="dock-more">' + link(left) + '<span class="dock-count"></span>' + link(right) + '</div></div>';
+    }
+    const prog = $('.prog'), c = $('.dock-count');
+    prog.classList.toggle('done', done);
+    prog.firstChild.style.width = (count / total * 100).toFixed(1) + '%';
+    setText($('.dock .btn'), main[1]);
+    c.classList.toggle('ok', done);
+    setText(c, done ? t().revDone : num(count) + ' / ' + num(total));
   }
 
   /* Tirage pondéré : plus une sourate n'a pas été révisée depuis longtemps,
      plus elle a de chances de sortir (jamais révisée = prioritaire). */
   function drawSurah() {
     const pool = revPool();
-    if (!pool.length) return;
+    if (!pool.length) return false;
     let candidates = pool;
     const avoid = recentDraws.concat(revSession ? [revSession.surah] : []);
     if (pool.length > avoid.length) candidates = pool.filter((n) => avoid.indexOf(n) === -1);
@@ -1104,203 +1024,206 @@
     }
     recentDraws = recentDraws.concat(next).slice(-2);
     revSession = makeSession(next, state.revCursor[next] || 1, false);
-    revScroll = 0;
-    persistRev();
-  }
-
-  function refreshRevBar() {
-    drawArmed = false;
-    clearTimeout(drawTimer);
-    const bar = $('#rev-bar');
-    if (bar) bar.innerHTML = revActionsHTML();
-  }
-  /* abandon d'une révision entamée : un second tap est demandé (libellé court, explication dans le compteur) */
-  function armAbandon(el) {
-    if (!revSession || revComplete() || revDoneCount() <= 1 || drawArmed) return false;
-    drawArmed = true;
-    el.textContent = t().confirmAbandon;
-    const c = $('#rev-count');
-    if (c) c.textContent = t().confirmAbandonLong;
-    clearTimeout(drawTimer);
-    drawTimer = setTimeout(refreshRevBar, 3000);
     return true;
   }
-  /* position de reprise : le premier verset encore masqué, vers le haut de l'écran */
+
+  /* une révision entamée n'est jamais perdue : la remplacer propose de l'annuler */
+  function offerUndoRev(prev) {
+    if (!prev || prev.revealed.every(Boolean) || prev.revealed.filter(Boolean).length < 2) return;
+    toast(t().revReplaced, { duration: 7000, actions: [{ label: t().undo, fn: () => {
+      revSession = prev;
+      persistRev();
+      if (state.view === 'session') enterSession(true); else if (!state.view) rerenderHere();
+    } }] });
+  }
+  function enterSession(atMasked) {
+    leaveListOrReader();
+    state.view = 'session';
+    panelOpen = false;
+    persistRev();
+    renderChrome();
+    renderBody();
+    viewVerse = revSession.from;
+    if (atMasked) revPosition(); else bodyEl.scrollTop = 0;
+  }
+  /* reprise : le premier verset encore masqué, dans le haut de l'écran */
   function revPosition() {
-    const m = $('#body .verse-seg.masked');
-    if (!m) return;
-    const body = $('#body');
-    body.scrollTop += m.getClientRects()[0].top - body.getBoundingClientRect().top - body.clientHeight * 0.35;
+    const m = nextMasked() && verseEl(nextMasked());
+    if (!m) { bodyEl.scrollTop = 0; return; }
+    bodyEl.scrollTop += m.getClientRects()[0].top - bodyTop() - bodyEl.clientHeight * 0.35;
   }
 
-  // ── Écran statistiques ──────────────────────────────────
+  function unmask(seg, s) {
+    const v = Number(seg.dataset.v);
+    seg.classList.remove('masked', 'next');
+    ['data-action', 'role', 'tabindex', 'aria-label'].forEach((a) => seg.removeAttribute(a));
+    seg.innerHTML = verseHTML(s.n, v, s.verses[v - 1]) + verseNumHTML(v);
+  }
+  function revealVerse(v) {
+    const seg = verseEl(v);
+    if (!revSession || !seg || !seg.classList.contains('masked')) return;
+    revSession.revealed[v - revSession.from] = true;
+    unmask(seg, surahOf(revSession.surah));
+    const nx = nextMasked();
+    const old = $('#body .verse-seg.next');
+    if (old) old.classList.remove('next');
+    if (nx) verseEl(nx).classList.add('next'); else completeRev();
+    persistRev();
+    const hint = $('#rev-hint');
+    if (hint) hint.classList.add('off');
+    renderFoot();
+    revealScroll(seg, nx ? verseEl(nx) : null);
+  }
+  /* garde à l'écran le verset révélé et le début du suivant, sans défiler à chaque tap */
+  function revealScroll(cur, next) {
+    const box = bodyEl.getBoundingClientRect();
+    const first = cur.getClientRects()[0], rs = cur.getClientRects();
+    const goal = next ? next.getClientRects()[0] : rs[rs.length - 1];
+    let d = 0;
+    if (first.top < box.top) d = first.top - box.top - 12;
+    else if (goal.bottom > box.bottom - 12) d = Math.min(goal.bottom - box.bottom + box.height * 0.35, first.top - box.top - 12);
+    if (Math.abs(d) > 1) bodyEl.scrollBy({ top: d, behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }
+
+  // ── Statistiques ────────────────────────────────────────
+  function weekHTML(week) {
+    const goalSec = state.goalMin * 60, H = 92;
+    const cap = Math.max(goalSec, ...week.map((d) => d.sec)) * 1.12;
+    return '<div class="week">' + week.map((d, i) =>
+      '<button class="wday' + (i === 6 ? ' today' : '') + '" data-action="pick-day" data-i="' + i + '" aria-pressed="' + (pickedDay === i) +
+        '" aria-label="' + esc(shortDate(d.date) + COLON() + (d.sec ? fmtDur(d.sec) : t().noReadDay)) + '">' +
+        '<span class="wday-plot">' + (d.sec ? '<i style="height:' + Math.max(3, d.sec / cap * H).toFixed(1) + 'px"></i>' : '') + '</span>' +
+        '<span class="wday-lbl">' + esc(barDay(d.date)) + '</span></button>').join('') +
+      '<div class="wgoal" style="top:' + (H - goalSec / cap * H).toFixed(1) + 'px"></div></div>' +
+      '<p class="cap wgoal-key">' + t().goalLine(fmtDur(goalSec)) + '</p>';
+  }
+  function weekValText(week) {
+    const d = pickedDay === null ? null : week[pickedDay];
+    return d ? shortDate(d.date) + SEP() + (d.sec ? fmtDur(d.sec) : t().noReadDay) : fmtDur(week.reduce((a, x) => a + x.sec, 0));
+  }
+  function histHTML(totals) {
+    const row = (a, b) => '<div class="hist-row"><span>' + esc(a) + '</span><span>' + b + '</span></div>';
+    if (histMode === 'weeks') {
+      return weekTotals(totals, 6).map((w, i) => row(i === 0 ? t().thisWeek : t().weekOf(dayMonth(w.start)), fmtDur(w.sec))).join('');
+    }
+    const days = Object.keys(totals).filter((k) => totals[k] > 0).sort().reverse().slice(0, 10);
+    return days.length ? days.map((k) => row(shortDate(new Date(k + 'T12:00:00')), fmtDur(totals[k]))).join('') : row(t().noReading, '');
+  }
+  /* « 3 h 25 » ou « 25 min » : l'unité en petit */
+  function figDur(sec) {
+    const tm = Math.floor(sec / 60), h = Math.floor(tm / 60), m = tm % 60;
+    const u = (x) => '<small>' + x + '</small>';
+    if (isAr()) return h ? arNum(h) + u('س') + (m ? ' ' + arNum(m) + u('د') : '') : arNum(m) + u('د');
+    return h ? h + u('h') + (m ? ' ' + pad2(m) : '') : m + u('min');
+  }
+
   function statsHTML() {
     const totals = liveTotals();
-    const learned = learnedCount();
-    const inProg = Object.values(state.statuses).filter((x) => x === 'p').length;
+    const inProg = withStatus('p').length;
     const tv = QURAN.surahs.reduce((a, s) => a + s.verses.length, 0);
-    const lv = QURAN.surahs.reduce((a, s) => a + (state.statuses[s.n] === 'l' ? s.verses.length : 0), 0);
+    const lv = withStatus('l').reduce((a, s) => a + s.verses.length, 0);
     const pct = lv ? Math.max(1, Math.round(lv / tv * 100)) : 0;
-    const totalSec = Object.values(totals).reduce((a, b) => a + b, 0);
     const streak = streakOf(totals);
-    const best = Math.max(state.best, streak);
     const week = last7(totals);
-    const weekSec = week.reduce((a, d) => a + d.sec, 0);
-    const goalSec = state.goalMin * 60;
-    const cap = Math.max(goalSec, ...week.map((d) => d.sec));
-    const H = 62;
-
-    const bars = week.map((d, i) =>
-      '<div class="wbar' + (i === 6 ? ' today' : '') + (d.sec === 0 ? ' zero' : '') + (d.sec >= goalSec ? ' met' : '') +
-        '" role="img" aria-label="' + esc(shortDate(d.date) + COLON() + (d.sec ? fmtDur(d.sec) : t().noReadDay)) + '">' +
-        '<div class="wbar-track"><i class="wgoal" style="bottom:' + (goalSec / cap * H).toFixed(1) + 'px"></i>' +
-        '<div class="wbar-fill" style="height:' + (d.sec ? Math.max(5, d.sec / cap * H) : 3).toFixed(1) + 'px"></div></div>' +
-        '<span class="wbar-day" aria-hidden="true">' + esc(barDay(d.date)) + '</span>' +
-      '</div>'
-    ).join('');
-
-    const activeDays = Object.keys(totals).filter((k) => totals[k] > 0).sort().reverse().slice(0, 8);
-    const histDays = activeDays.length
-      ? activeDays.map((k) => {
-          const d = new Date(k + 'T12:00:00');
-          return '<div class="hist-row"><span class="hist-when">' + esc(shortDate(d)) + '</span>' +
-            '<span class="hist-val">' + fmtDur(totals[k]) + '</span></div>';
-        }).join('')
-      : '<div class="hist-row"><span class="hist-when">' + t().noReading + '</span></div>';
-
-    const weeks = weekTotals(totals, 4);
-    const histWeeks = weeks.map((w, i) =>
-      '<div class="hist-row"><span class="hist-when">' + esc(i === 0 ? t().thisWeek : t().weekOf(dayMonth(w.start))) + '</span>' +
-      '<span class="hist-val">' + fmtDur(w.sec) + '</span></div>'
-    ).join('');
-
-    const durBig = (sec) => {
-      const tm = Math.floor(sec / 60), h = Math.floor(tm / 60), m = tm % 60;
-      return h > 0
-        ? '<div class="big-num"><b>' + nb(h) + '</b><small>' + t().hoursMins(h, m) + '</small></div>'
-        : '<div class="big-num"><b>' + nb(m) + '</b><small>' + t().minsOnly(m) + '</small></div>';
-    };
-
-    return '<section class="fade">' +
-      '<div class="scr-head"><h1 class="scr-title">' + t().statsTitle + '</h1>' +
-      '<div class="scr-sub">' + t().statsSub + '</div></div>' +
-      '<div class="stats-grid">' +
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().learnedCap + '</div>' +
-          '<div class="big-num"><b>' + num(learned) + '</b><small>' + t().of114(114) + '</small></div>' +
-          '<div class="progress-track"><div class="progress-fill" style="width:' + (lv / tv * 100).toFixed(2) + '%"></div></div>' +
-          '<div class="big-foot">' + t().versesShare(lv, tv, pct) + (inProg ? SEP() + t().inProgress(inProg) : '') + '</div>' +
-        '</div>' +
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().totalCap + '</div>' + durBig(totalSec) +
-        '</div>' +
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().streakCap + '</div>' +
-          '<div class="big-num"><b>' + nb(streak) + '</b><small>' + t().streakSub(streak, best) + '</small></div>' +
-        '</div>' +
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().weekCap + '</div>' + durBig(weekSec) +
-          '<div class="week-bars">' + bars + '</div>' +
-          '<div class="big-foot"><i class="wgoal-key"></i>' + t().goalLine + SEP() + fmtDur(goalSec) + '</div>' +
-        '</div>' +
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().histDays + '</div>' +
-          '<div class="hist-list">' + histDays + '</div>' +
-        '</div>' +
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().histWeeks + '</div>' +
-          '<div class="hist-list">' + histWeeks + '</div>' +
-        '</div>' +
+    const fig = (big, cap, note) => '<div class="fig"><b>' + big + '</b><span class="cap">' + cap + (note ? '<br>' + note : '') + '</span></div>';
+    return '<section>' +
+      '<div class="scr-head"><h1 class="title">' + t().statsTitle + '</h1></div>' +
+      '<div class="figs">' +
+        fig(num(learnedCount()) + '<small>' + t().of114 + '</small>', t().learnedCap, '') +
+        fig(num(streak), t().streakCap, t().record(Math.max(state.best, streak))) +
+        fig(figDur(Object.values(totals).reduce((a, b) => a + b, 0)), t().totalCap, '') +
+      '</div>' +
+      '<div class="sec">' +
+        '<div class="sec-head"><h2>' + t().shareCap + '</h2><span class="val">' + t().pct(pct) + '</span></div>' +
+        '<div class="meter"><i style="width:' + (lv / tv * 100).toFixed(2) + '%"' + (lv ? '' : ' hidden') + '></i></div>' +
+        '<p class="cap">' + t().versesShare(lv, tv) + (inProg ? SEP() + t().memoCount(inProg) : '') + '</p>' +
+      '</div>' +
+      '<div class="sec">' +
+        '<div class="sec-head"><h2>' + t().weekCap + '</h2><span class="val" id="week-val" aria-live="polite">' + esc(weekValText(week)) + '</span></div>' +
+        '<div id="week">' + weekHTML(week) + '</div>' +
+      '</div>' +
+      '<div class="sec">' +
+        '<div class="sec-head"><h2 id="hist-lbl">' + t().histCap + '</h2>' + segHTML('hist-mode', [
+          { v: 'days', label: t().histDays, on: histMode === 'days' }, { v: 'weeks', label: t().histWeeks, on: histMode === 'weeks' }
+        ], 'hist-lbl') + '</div>' +
+        '<div class="hist" id="hist">' + histHTML(totals) + '</div>' +
       '</div>' +
     '</section>';
   }
 
-  // ── Écran réglages ──────────────────────────────────────
-  function segHTML(action, options) {
-    return '<div class="seg" role="group">' + options.map((o) =>
+  // ── Réglages et options d'affichage ─────────────────────
+  function segHTML(action, options, labelId, cls) {
+    return '<div class="seg' + (cls ? ' ' + cls : '') + '" role="group"' + (labelId ? ' aria-labelledby="' + labelId + '"' : '') + '>' + options.map((o) =>
       '<button class="seg-btn' + (o.on ? ' on' : '') + '" data-action="' + action + '" data-v="' + o.v + '" aria-pressed="' + !!o.on + '"' +
         (o.lang ? ' lang="' + o.lang + '"' : '') + '>' + esc(o.label) + '</button>'
     ).join('') + '</div>';
   }
-  function stepperHTML(dec, inc, decLabel, incLabel, valHTML) {
-    return '<div class="goal-ctrl">' +
-      '<button class="goal-btn" data-action="' + dec + '" aria-label="' + esc(decLabel) + '"><span aria-hidden="true">−</span></button>' +
-      '<span class="goal-val">' + valHTML + '</span>' +
-      '<button class="goal-btn" data-action="' + inc + '" aria-label="' + esc(incLabel) + '"><span aria-hidden="true">+</span></button>' +
+  /* bascule un choix sans recréer la ligne */
+  function pressSeg(btn) {
+    btn.parentNode.querySelectorAll('.seg-btn').forEach((b) => {
+      b.classList.toggle('on', b === btn);
+      b.setAttribute('aria-pressed', String(b === btn));
+    });
+  }
+  function stepperHTML(dec, inc, decLabel, incLabel, id, valHTML) {
+    return '<div class="stepper">' +
+      '<button class="step-btn" data-action="' + dec + '" aria-label="' + esc(decLabel) + '"><span aria-hidden="true">−</span></button>' +
+      '<span class="step-val" id="' + id + '">' + valHTML + '</span>' +
+      '<button class="step-btn" data-action="' + inc + '" aria-label="' + esc(incLabel) + '"><span aria-hidden="true">+</span></button>' +
     '</div>';
   }
   const goalValHTML = () => num(state.goalMin) + '<small>' + t().goalUnit(state.goalMin) + '</small>';
   const qsValHTML = () => num(qsLevel()) + '<small>/ ' + num(QS_LEVELS) + '</small>';
+  const setRow = (label, ctrl, id) => '<div class="set-row"><span class="set-label"' + (id ? ' id="' + id + '"' : '') + '>' + label + '</span>' + ctrl + '</div>';
 
-  function actionRowHTML(action, label, glyph, note) {
-    return '<div class="set-row act" data-action="' + action + '" role="button" tabindex="0" aria-label="' + esc(label) + '">' +
-      '<span class="set-label">' + label + (note ? '<span class="set-note">' + note + '</span>' : '') + '</span>' +
-      '<span class="set-btn" aria-hidden="true">' + glyph + '</span></div>';
+  /* mêmes lignes dans les Réglages et sous la barre du lecteur */
+  const sizeRowHTML = () => setRow(t().textSize, stepperHTML('qs-dec', 'qs-inc', t().qsDec, t().qsInc, 'qs-val', qsValHTML()));
+  const themeRowHTML = () => setRow(t().themeRow, segHTML('set-theme', [
+    { v: 'night', label: t().themeNight, on: state.theme === 'night' }, { v: 'cream', label: t().themeDay, on: state.theme === 'cream' }
+  ], 'lbl-theme'), 'lbl-theme');
+  const tajRowHTML = () => setRow(t().tajRow, segHTML('set-taj', [
+    { v: 'off', label: t().tajOff, on: !state.tajweed }, { v: 'on', label: t().tajOn, on: state.tajweed }
+  ], 'lbl-taj'), 'lbl-taj');
+  const tajLegendHTML = () => (state.tajweed ? '<div class="tj-legend">' + ['m2', 'm4', 'm6', 'gh', 'ql', 'sl'].map((g) =>
+    '<span class="tj-key"><i class="tj-dot tj-' + g + '"></i>' + esc(t().tajLegend[g]) + '</span>').join('') + '</div>' : '');
+
+  function panelHTML() {
+    return sizeRowHTML() + themeRowHTML() + tajRowHTML() + tajLegendHTML() +
+      (state.view === 'reader' ? '<div class="set-row"><label class="set-label" for="goto">' + t().gotoLabel + '</label>' +
+        '<input class="field num" id="goto" type="text" inputmode="numeric" enterkeyhint="go" data-input="goto-verse" placeholder="' + esc(t().gotoPh) + '" autocomplete="off"></div>' : '');
   }
 
   function settingsHTML() {
-    const exportNote = t().exportNote + (state.lastExport ? '<br>' + esc(t().lastExport(dayMonth(new Date(state.lastExport)))) : '');
-    return '<section class="fade">' +
-      '<div class="scr-head"><h1 class="scr-title">' + t().setTitle + '</h1>' +
-      '<div class="scr-sub">' + t().setSub + '</div></div>' +
-      '<div class="stats-grid">' +
-
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().grpLook + '</div>' +
-          '<div class="set-row"><span class="set-label">' + t().themeRow + '</span>' +
-            segHTML('set-theme', [
-              { v: 'night', label: t().themeNight, on: state.theme === 'night' },
-              { v: 'cream', label: t().themeDay, on: state.theme === 'cream' }
-            ]) + '</div>' +
-          '<div class="set-row"><span class="set-label">' + t().langRow + '</span>' +
-            segHTML('set-lang', [
-              { v: 'ar', label: 'العربية', on: isAr(), lang: 'ar' },
-              { v: 'fr', label: 'Français', on: !isAr(), lang: 'fr' }
-            ]) + '</div>' +
-        '</div>' +
-
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().grpReading + '</div>' +
-          '<div class="set-row"><span class="set-label">' + t().goalCap + '</span>' +
-            stepperHTML('goal-dec', 'goal-inc', t().goalDec, t().goalInc, goalValHTML()) + '</div>' +
-          '<div class="set-row no-line"><span class="set-label">' + t().textSize + '</span>' +
-            stepperHTML('qs-dec', 'qs-inc', t().qsDec, t().qsInc, qsValHTML()) + '</div>' +
-          '<div class="reader-text qs-preview" lang="ar" dir="rtl" aria-hidden="true">' + bismillahHTML() + '</div>' +
-          '<div class="set-row"><span class="set-label">' + t().tajRow + '</span>' +
-            segHTML('set-taj', [
-              { v: 'off', label: t().tajOff, on: !state.tajweed },
-              { v: 'on', label: t().tajOn, on: state.tajweed }
-            ]) + '</div>' +
-          (state.tajweed
-            ? '<div class="tj-legend">' + ['m2', 'm4', 'm6', 'gh', 'ql', 'sl'].map((g) =>
-                '<span class="tj-key"><i class="tj-dot tj-' + g + '"></i><span>' + esc(t().tajLegend[g]) + '</span></span>').join('') + '</div>' +
-              '<div class="set-note tj-note">' + t().tajNote + '</div>'
-            : '') +
-        '</div>' +
-
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().grpData + '</div>' +
-          actionRowHTML('export-data', t().exportBtn, '⤓', exportNote) +
-          actionRowHTML('import-data', t().importBtn, '⤒', '') +
-          '<input type="file" id="import-file" class="file-hidden" accept="application/json,.json" tabindex="-1" aria-hidden="true">' +
-          '<div class="set-row"><span class="set-label">' + t().resetBtn + '<span class="set-note" id="reset-note">' + t().resetNote + '</span></span>' +
-            '<button class="set-btn danger" data-action="reset-data" aria-label="' + esc(t().resetBtn) + '"><span aria-hidden="true">✕</span></button></div>' +
-        '</div>' +
-
-        '<div class="big-stat">' +
-          '<div class="big-cap">' + t().grpApp + '</div>' +
-          actionRowHTML('check-update', t().updBtn, '↻', '') +
-          '<div class="upd-status" id="upd-status" role="status" aria-live="polite"></div>' +
-          '<div class="set-row"><span class="set-label">' + t().versionRow + '</span>' +
-            '<span class="set-value">' + num(APP_VERSION) + '</span></div>' +
-        '</div>' +
-
-      '</div>' +
-      '<div class="attribution">' + t().attribution + '</div>' +
+    const act = (action, label, note) => '<button class="set-row" data-action="' + action + '"><span class="set-label">' + label +
+      (note ? '<span class="set-note">' + esc(note) + '</span>' : '') + '</span>' + CHEV_SVG + '</button>';
+    const sec = (title, rows) => '<section class="set-sec"><h2>' + title + '</h2>' + rows + '</section>';
+    return '<section>' +
+      '<div class="scr-head"><h1 class="title">' + t().setTitle + '</h1></div>' +
+      sec(t().grpLook, themeRowHTML() +
+        setRow(t().langRow, segHTML('set-lang', [
+          { v: 'ar', label: 'العربية', on: isAr(), lang: 'ar' }, { v: 'fr', label: 'Français', on: !isAr(), lang: 'fr' }
+        ], 'lbl-lang'), 'lbl-lang')) +
+      sec(t().grpReading,
+        setRow(t().goalCap, stepperHTML('goal-dec', 'goal-inc', t().goalDec, t().goalInc, 'goal-val', goalValHTML())) +
+        sizeRowHTML() +
+        '<div class="reader-text qs-preview" lang="ar" dir="rtl" aria-hidden="true">' + bismillahHTML() + '</div>' +
+        tajRowHTML() + tajLegendHTML() +
+        (state.tajweed ? '<p class="set-note">' + t().tajNote + '</p>' : '')) +
+      sec(t().grpData,
+        act('export-data', t().exportBtn, state.lastExport ? t().lastExport(dayMonth(new Date(state.lastExport))) : t().noExport) +
+        act('import-data', t().importBtn, '') +
+        '<div class="set-row"><span class="set-label">' + t().resetBtn + '<span class="set-note" id="reset-note">' + t().resetNote + '</span></span>' +
+          '<button class="link danger" data-action="reset-data">' + t().resetAct + '</button></div>') +
+      sec(t().grpApp,
+        act('check-update', t().updBtn, '') +
+        '<p class="upd-status" id="upd-status" role="status" aria-live="polite"></p>' +
+        '<div class="set-row"><span class="set-label">' + t().versionRow + '</span><span class="set-value">' + num(APP_VERSION) + '</span></div>') +
+      '<input type="file" id="import-file" class="file" accept="application/json,.json" tabindex="-1" aria-hidden="true">' +
+      '<p class="attribution">' + t().attribution + '</p>' +
     '</section>';
   }
 
-  // ── Export / import / reset ─────────────────────────────
+  // ── Export / import / réinitialisation ──────────────────
   function downloadJson(json, name) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
@@ -1314,13 +1237,13 @@
     state.lastExport = Date.now();
     save();
     toast(t().exportOk);
-    if (state.tab === 'settings') renderBody(true);
+    if (!state.view && state.tab === 'settings') rerenderHere();
   }
   function exportData() {
     const live = state.runningSince ? splitByDay(state.runningSince, Date.now()) : [];
     const payload = Object.assign(
       { _app: 'wird', _version: APP_VERSION, _exported: new Date().toISOString() },
-      state, { runningSince: null, tab: 'home', reader: null, rev: null, sessions: state.sessions.concat(live) });
+      state, { runningSince: null, tab: 'home', view: null, reader: null, rev: null, sessions: state.sessions.concat(live) });
     const json = JSON.stringify(payload, null, 2);
     const name = 'wird-' + dayKey(new Date()) + '.json';
     let file = null;
@@ -1336,83 +1259,74 @@
   }
 
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  /* lit une sauvegarde sans rien supposer de son contenu ; null si ce n'en est pas une */
+  function parseBackup(txt) {
+    let obj;
+    try { obj = JSON.parse(txt); } catch (e) { return null; }
+    if (!obj || typeof obj !== 'object' || obj._app !== 'wird' ||
+        typeof obj.statuses !== 'object' || !obj.statuses || !Array.isArray(obj.sessions)) return null;
+    const verses = (n) => surahOf(n).verses.length;
+    const perSurah = (src, ok) => {
+      const out = {};
+      if (src && typeof src === 'object') {
+        for (const k of Object.keys(src)) {
+          const n = Number(k);
+          if (Number.isInteger(n) && n >= 1 && n <= 114 && ok(src[k], n)) out[n] = src[k];
+        }
+      }
+      return out;
+    };
+    const bm = obj.bookmark, bs = bm && Number(bm.surah);
+    const exp = typeof obj._exported === 'string' ? new Date(obj._exported) : null;
+    return {
+      when: exp && !isNaN(exp) ? dayMonth(exp) : '',
+      data: {
+        statuses: perSurah(obj.statuses, (v) => v === 'l' || v === 'p'),
+        sessions: obj.sessions
+          .filter((s) => s && DATE_RE.test(s.d) && dayKey(new Date(s.d + 'T12:00:00')) === s.d && Number(s.s) >= 1 && Number(s.s) <= 86400)
+          .map((s) => ({ d: s.d, t: Number(s.t) || 0, s: Math.floor(Number(s.s)) })),
+        lastReviewed: perSurah(obj.lastReviewed, (v) => typeof v === 'number' && v > 0),
+        revCursor: perSurah(obj.revCursor, (v, n) => Number.isInteger(v) && v >= 1 && v <= verses(n)),
+        bookmark: Number.isInteger(bs) && bs >= 1 && bs <= 114
+          ? { surah: bs, verse: Math.min(verses(bs), Math.max(1, Math.floor(Number(bm.verse)) || 1)) } : null,
+        best: Math.max(0, Math.floor(Number(obj.best)) || 0)
+      },
+      prefs: {
+        goalMin: Number(obj.goalMin) ? Math.min(GOAL_MAX, Math.max(GOAL_MIN, Math.round(Number(obj.goalMin) / GOAL_STEP) * GOAL_STEP)) : undefined,
+        quranScale: Number(obj.quranScale) || undefined,
+        tajweed: typeof obj.tajweed === 'boolean' ? obj.tajweed : undefined,
+        theme: obj.theme === 'cream' || obj.theme === 'night' ? obj.theme : undefined,
+        lang: obj.lang === 'fr' || obj.lang === 'ar' ? obj.lang : undefined
+      }
+    };
+  }
   function importData(fileObj) {
     fileObj.text().then((txt) => {
-      let obj;
-      try { obj = JSON.parse(txt); } catch (e) { toast(t().importBad); return; }
-      if (!obj || typeof obj !== 'object' || obj._app !== 'wird' ||
-          typeof obj.statuses !== 'object' || !obj.statuses || !Array.isArray(obj.sessions)) {
-        toast(t().importBad);
-        return;
-      }
-      const sessions = obj.sessions
-        .filter((s) => s && DATE_RE.test(s.d) && dayKey(new Date(s.d + 'T12:00:00')) === s.d && Number(s.s) > 0)
-        .map((s) => ({ d: s.d, t: Number(s.t) || 0, s: Math.floor(Number(s.s)) }));
-      const statuses = {};
-      for (const k of Object.keys(obj.statuses)) {
-        const n = Number(k);
-        if (n >= 1 && n <= 114 && (obj.statuses[k] === 'l' || obj.statuses[k] === 'p')) statuses[n] = obj.statuses[k];
-      }
-      const numMap = (src, ok) => {
-        const out = {};
-        if (src && typeof src === 'object') {
-          for (const k of Object.keys(src)) {
-            const n = Number(k), v = Number(src[k]);
-            if (n >= 1 && n <= 114 && ok(v)) out[n] = v;
-          }
-        }
-        return out;
-      };
-      const nL = Object.values(statuses).filter((x) => x === 'l').length;
-      const when = typeof obj._exported === 'string' && !isNaN(new Date(obj._exported))
-        ? dayMonth(new Date(obj._exported)) : '';
-      if (!window.confirm(t().importConfirm(sessions.length, nL, when))) return;
-
+      const b = parseBackup(txt);
+      if (!b) { toast(t().importBad); return; }
+      const nL = Object.values(b.data.statuses).filter((x) => x === 'l').length;
+      if (!window.confirm(t().importConfirm(b.data.sessions.length, nL, b.when))) return;
       const backup = JSON.stringify(state);
-      const prev = state;
-      state = Object.assign(freshState(), {
-        statuses, sessions,
-        lastReviewed: numMap(obj.lastReviewed, (v) => v > 0),
-        revCursor: numMap(obj.revCursor, (v) => v >= 1),   // borné ci-dessous par la longueur de chaque sourate
-        bookmark: (obj.bookmark && Number(obj.bookmark.surah) >= 1 && Number(obj.bookmark.surah) <= 114)
-          ? { surah: Number(obj.bookmark.surah), verse: Math.max(1, Number(obj.bookmark.verse) || 1) } : null,
-        best: Number(obj.best) || 0,
-        goalMin: Number(obj.goalMin) ? Math.min(GOAL_MAX, Math.max(GOAL_MIN, Number(obj.goalMin))) : prev.goalMin,
-        quranScale: Number(obj.quranScale) || prev.quranScale,
-        tajweed: typeof obj.tajweed === 'boolean' ? obj.tajweed : prev.tajweed,
-        theme: (obj.theme === 'cream' || obj.theme === 'night') ? obj.theme : prev.theme,
-        lang: (obj.lang === 'fr' || obj.lang === 'ar') ? obj.lang : prev.lang,
-        lastExport: prev.lastExport,
-        runningSince: prev.runningSince,
-        tab: 'settings'
-      });
-      if (state.bookmark) {
-        const len = QURAN.surahs[state.bookmark.surah - 1].verses.length;
-        state.bookmark.verse = Math.min(state.bookmark.verse, len);
-      }
-      for (const k of Object.keys(state.revCursor)) {
-        if (state.revCursor[k] > QURAN.surahs[k - 1].verses.length) delete state.revCursor[k];
-      }
-      readerPx = null;
-      normalizeQuranScale();
-      save();
+      const keep = { goalMin: state.goalMin, quranScale: state.quranScale, tajweed: state.tajweed, theme: state.theme, lang: state.lang,
+        lastExport: state.lastExport, runningSince: state.runningSince };
+      for (const k of Object.keys(b.prefs)) if (b.prefs[k] !== undefined) keep[k] = b.prefs[k];
+      replaceState(Object.assign(freshState(), b.data, keep, { tab: 'settings' }));
       if (state.tajweed && !TAJ) loadTajweed().catch(() => {});
-      revSession = null;
-      render(true);
       toast(t().importOk, { actions: [{ label: t().undo, fn: () => restoreBackup(backup) }], duration: 8000 });
     }).catch(() => toast(t().importBad));
   }
+  function replaceState(next) {
+    state = next;
+    normalizeQuranScale();
+    panelOpen = false; readerPos = null; listScroll = null; pickedDay = null;
+    restoreRev();
+    save();
+    render();
+    bodyEl.scrollTop = 0;
+    tick();
+  }
   function restoreBackup(json) {
-    try {
-      state = Object.assign(freshState(), JSON.parse(json), { tab: state.tab });
-      normalizeQuranScale();
-      save();
-      revSession = null;
-      readerPx = null;
-      restoreRev();
-      render(true);
-      tick();
-    } catch (e) { /* ignore */ }
+    try { replaceState(Object.assign(freshState(), JSON.parse(json), { tab: state.tab, view: null, reader: null })); } catch (e) { /* ignore */ }
   }
 
   function resetData(btn) {
@@ -1420,33 +1334,30 @@
     if (!resetArmed) {
       resetArmed = true;
       resetArmedAt = Date.now();
-      btn.classList.add('armed');
-      btn.setAttribute('aria-label', t().resetConfirm);
+      btn.textContent = t().resetSure;
       // la note garde sa hauteur : le bouton ne bouge pas sous le doigt
-      if (note) { note.style.minHeight = note.offsetHeight + 'px'; note.textContent = t().resetConfirm; note.classList.add('warn'); }
+      note.style.minHeight = note.getBoundingClientRect().height + 'px';
+      note.textContent = t().resetConfirm;
+      note.classList.add('warn');
+      announce(t().resetConfirm);
       clearTimeout(resetTimer);
       resetTimer = setTimeout(disarmReset, 5000);
       return;
     }
     if (Date.now() - resetArmedAt < 700) return;   // double-tap accidentel : on attend un vrai second geste
-    clearTimeout(resetTimer);
-    resetArmed = false;
+    disarmReset();
     const backup = JSON.stringify(state);
-    state = Object.assign(freshState(), {
+    replaceState(Object.assign(freshState(), {
       theme: state.theme, lang: state.lang, goalMin: state.goalMin, quranScale: state.quranScale,
       tajweed: state.tajweed, lastExport: state.lastExport, runningSince: state.runningSince, tab: 'settings'
-    });
-    save();
-    revSession = null;
-    render(true);
+    }));
     toast(t().resetDone, { actions: [{ label: t().undo, fn: () => restoreBackup(backup) }], duration: 8000 });
   }
   function disarmReset() {
     resetArmed = false;
     clearTimeout(resetTimer);
-    const btn = $('[data-action="reset-data"]');
-    if (btn) { btn.classList.remove('armed'); btn.setAttribute('aria-label', t().resetBtn); }
-    const note = $('#reset-note');
+    const btn = $('[data-action="reset-data"]'), note = $('#reset-note');
+    if (btn) btn.textContent = t().resetAct;
     if (note) { note.textContent = t().resetNote; note.classList.remove('warn'); note.style.minHeight = ''; }
   }
 
@@ -1493,29 +1404,21 @@
     });
   }
 
-  // ── Toast ───────────────────────────────────────────────
+  // ── Message ponctuel ────────────────────────────────────
   function toast(msg, opts) {
     opts = opts || {};
-    const prev = $('#toast');
-    if (prev) prev.remove();
+    closeToast();
     toastActs = opts.actions || [];
     const el = document.createElement('div');
     el.id = 'toast';
     el.className = 'toast';
-    el.dataset.action = 'dismiss-toast'; // un tap hors des boutons referme le toast
+    el.dataset.action = 'dismiss-toast'; // un tap hors des boutons referme le message
     el.innerHTML = '<span class="toast-msg">' + esc(msg) + '</span>' +
       (toastActs.length ? '<span class="toast-acts">' + toastActs.map((a, i) =>
-        '<button class="toast-btn' + (i ? ' ghost' : '') + '" data-action="toast-act" data-i="' + i + '">' + esc(a.label) + '</button>').join('') + '</span>' : '');
-    $('#app').appendChild(el);
+        '<button class="link" data-action="toast-act" data-i="' + i + '">' + esc(a.label) + '</button>').join('') + '</span>' : '');
+    $('#toast-slot').appendChild(el);
     announce(msg);
-    requestAnimationFrame(() => el.classList.add('in'));
-    if (!opts.sticky) {
-      setTimeout(() => {
-        if (!el.isConnected) return;
-        el.classList.remove('in');
-        setTimeout(() => el.remove(), 500);
-      }, opts.duration || 3500);
-    }
+    if (!opts.sticky) setTimeout(() => el.remove(), opts.duration || (toastActs.length ? 5000 : 3500));
   }
   function closeToast() { const el = $('#toast'); if (el) el.remove(); toastActs = []; }
   function announce(msg) {
@@ -1525,32 +1428,59 @@
     setTimeout(() => { sr.textContent = msg; }, 60);
   }
 
-  // ── Chrome (topbar + tabbar) ────────────────────────────
-  function showPill() { return !!state.runningSince && (state.tab !== 'home'); }
-  function renderChrome() {
-    $('#topbar').innerHTML =
-      '<button class="top-btn" data-action="theme" aria-label="' + t().themeBtn + '">' +
-        (state.theme === 'night' ? SUN_SVG : MOON_SVG) + '</button>' +
-      (showPill()
-        ? '<button class="top-btn run-pill" data-action="toggle-run" aria-label="' + esc(t().pillLabel) + '">' + STOP_SVG +
-          '<span id="pill-clock">' + clockHTML(runningElapsed()) + '</span></button>'
-        : '') +
-      '<button class="top-btn" data-action="lang" lang="' + (isAr() ? 'fr' : 'ar') + '" aria-label="' + t().langBtn + '">' +
-        (isAr() ? 'FR' : 'ع') + '</button>';
+  // ── Barre du haut, pied, options d'affichage ────────────
+  const tbHTML = (action, label, inner, extra) => '<button class="tb" data-action="' + action + '" aria-label="' + esc(label) + '"' + (extra || '') + '>' + inner + '</button>';
+  const pillHTML = () => '<button class="pill" data-action="toggle-run" aria-label="' + esc(t().pillLabel) + '">' + STOP_SVG +
+    '<span class="clk" id="pill-clock">' + clockHTML(runningElapsed()) + '</span></button>';
 
-    $('#tabbar').innerHTML = ['home', 'surahs', 'review', 'stats', 'settings'].map((id) =>
-      '<button class="tab' + (state.tab === id ? ' on' : '') + (id === 'home' && state.runningSince ? ' live' : '') +
-        '" data-action="tab" data-tab="' + id + '"' + (state.tab === id ? ' aria-current="page"' : '') + '>' +
-        TAB_ICONS[id] + '<span>' + t().tabs[id] + '</span></button>'
-    ).join('');
+  /* emplacement du chrono dans la barre : icône à l'arrêt (vues plein écran), temps en cours sinon */
+  const runSlotHTML = () => (state.runningSince ? pillHTML() : state.view ? tbHTML('toggle-run', t().chronoStart, TIMER_SVG) : '');
+
+  function renderTop() {
+    const top = topbarEl;
+    top.classList.toggle('root', !state.view);
+    if (!state.view) {
+      top.innerHTML = tbHTML('theme', t().themeBtn, state.theme === 'night' ? SUN_SVG : MOON_SVG) +
+        (state.tab === 'home' ? '<span class="brand" lang="ar" aria-hidden="true">وِرد</span>' : '<span class="run-slot">' + runSlotHTML() + '</span>') +
+        tbHTML('lang', t().langBtn, isAr() ? 'FR' : 'ع', ' lang="' + (isAr() ? 'fr' : 'ar') + '"');
+      return;
+    }
+    const s = surahOf(state.view === 'reader' ? state.reader.surah : revSession.surah);
+    top.innerHTML = tbHTML('back', t().back, BACK_SVG) +
+      '<span class="tb-title" id="bar-title" aria-hidden="true">' + esc(surahLabel(s)) + '</span>' +
+      '<span class="run-slot">' + runSlotHTML() + '</span>' +
+      tbHTML('panel', t().displayBtn, DISPLAY_SVG, ' aria-expanded="' + panelOpen + '" aria-controls="panel"') +
+      (state.view === 'reader' ? tbHTML('review-this', t().testBtn, HIDE_SVG) : '');
+    observeTitle();
+  }
+  function renderPanel() {
+    const p = $('#panel'), on = !!state.view && panelOpen;
+    p.hidden = !on;
+    p.innerHTML = on ? panelHTML() : '';
+  }
+  function renderFoot() {
+    const foot = $('#foot');
+    foot.hidden = state.view === 'reader';
+    if (state.view === 'session') { renderDock(); return; }
+    foot.innerHTML = state.view === 'reader' ? '' : '<nav class="tabbar">' + TABS.map((id) =>
+        '<button class="tab' + (state.tab === id ? ' on' : '') + '" data-action="tab" data-tab="' + id + '"' + (state.tab === id ? ' aria-current="page"' : '') + '>' +
+          TAB_ICONS[id] + '<span>' + t().tabs[id] + '</span></button>').join('') + '</nav>';
+  }
+  function renderChrome() {
+    const app = $('#app');
+    app.classList.toggle('focus-view', !!state.view);
+    app.classList.toggle('no-foot', state.view === 'reader');
+    renderTop();
+    renderPanel();
+    renderFoot();
   }
 
   function applyChrome() {
-    document.documentElement.lang = state.lang;
-    document.documentElement.dir = isAr() ? 'rtl' : 'ltr';
-    document.documentElement.style.backgroundColor = THEME_COLOR[state.theme];
+    const root = document.documentElement;
+    root.lang = state.lang;
+    root.dir = isAr() ? 'rtl' : 'ltr';
+    root.dataset.theme = state.theme;
     const app = $('#app');
-    app.dataset.theme = state.theme;
     app.style.setProperty('--qs', state.quranScale);
     app.classList.toggle('qs-big', qsLevel() >= 7);
     const meta = document.querySelector('meta[name="theme-color"]');
@@ -1558,56 +1488,36 @@
   }
 
   // ── Rendu ───────────────────────────────────────────────
-  function renderBody(noFade) {
+  function renderBody() {
     if (!QURAN) return;
-    const body = $('#body');
-    const html = { home: homeHTML, surahs: surahsHTML, review: reviewHTML, stats: statsHTML, settings: settingsHTML }[state.tab]();
-    body.innerHTML = html;
     resetArmed = false;
     clearTimeout(resetTimer);
-    drawArmed = false;
-    clearTimeout(drawTimer);
-    $('#app').classList.toggle('quran-screen', readerOpen() || (state.tab === 'review' && !!revSession));
-    if (noFade) {
-      body.querySelectorAll('.fade').forEach((el) => el.classList.add('in'));
-    } else {
-      setTimeout(() => body.querySelectorAll('.fade').forEach((el) => el.classList.add('in')), 30);
-    }
-    if (state.tab === 'home') startRing();
-    if (readerOpen()) {
-      observeReaderTitle();
-      if (pendingVerse) {
-        const pv = pendingVerse;
-        pendingVerse = null;
-        requestAnimationFrame(() => scrollToVerse(pv.v, pv.flash));
-      }
-    }
+    const html = state.view === 'reader' ? readerHTML : state.view === 'session' ? sessionHTML :
+      { home: homeHTML, surahs: surahsHTML, review: reviewHTML, stats: statsHTML, settings: settingsHTML }[state.tab];
+    bodyEl.innerHTML = html();
+    if (state.view) observeTitle();
+    else if (state.tab === 'home') patchHome();
     syncWakeLock();
   }
+  function render() { applyChrome(); renderChrome(); renderBody(); }
+  /* même écran, mêmes yeux : le contenu change, la position non */
+  function rerenderHere() { keepPlace(renderBody); }
 
-  function render(noFade) {
-    applyChrome();
-    renderChrome();
-    renderBody(noFade);
-  }
-
-  /* le nom de la sourate n'apparaît dans la barre du lecteur qu'une fois le titre défilé */
+  /* le nom de la sourate n'apparaît dans la barre qu'une fois le titre défilé */
   let titleObs = null;
-  function observeReaderTitle() {
+  function observeTitle() {
     if (titleObs) titleObs.disconnect();
-    const title = $('#reader-title'), name = $('.reader-bar-name');
-    if (!title || !name || !('IntersectionObserver' in window)) { if (name) name.classList.add('show'); return; }
-    const bar = $('.reader-bar');
-    const hidden = Math.round(bar.getBoundingClientRect().bottom - $('#body').getBoundingClientRect().top);
-    titleObs = new IntersectionObserver((entries) => {
-      for (const e of entries) name.classList.toggle('show', !e.isIntersecting);
-    }, { root: $('#body'), rootMargin: '-' + hidden + 'px 0px 0px 0px' });
+    const title = $('#sh-name'), name = $('#bar-title');
+    if (!title || !name) return;
+    if (!('IntersectionObserver' in window)) { name.classList.add('show'); return; }
+    titleObs = new IntersectionObserver((es) => name.classList.toggle('show', !es[es.length - 1].isIntersecting), { root: bodyEl });
     titleObs.observe(title);
   }
+  const reducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   // ── Écran allumé pendant la lecture et la révision ─────
   let wakeLock = null, wakePending = false;
-  function wantWake() { return (readerOpen() || (state.tab === 'review' && !!revSession)) && document.visibilityState === 'visible'; }
+  function wantWake() { return !!state.view && document.visibilityState === 'visible'; }
   function syncWakeLock() {
     if (!('wakeLock' in navigator)) return;
     const want = wantWake();
@@ -1626,14 +1536,15 @@
   }
 
   // ── Chrono ──────────────────────────────────────────────
-  /* tick calé sur les secondes de la session (pas de retard ni de seconde doublée) */
+  /* tick calé sur les secondes de la séance ; ne touche que ce qui change à l'écran */
   function tick() {
     clearTimeout(tickId);
     tickId = null;
+    if (!QURAN) return;
     const today = dayKey(new Date());
-    if (lastTickDay && lastTickDay !== today) {             // passage de minuit (ou retour le lendemain)
-      if (state.tab === 'home') patchHome();
-      else if (state.tab === 'stats') { const y = $('#body').scrollTop; renderBody(true); $('#body').scrollTop = y; }
+    if (lastTickDay && lastTickDay !== today && !state.view) {      // passage de minuit (ou retour le lendemain)
+      pickedDay = null;
+      rerenderHere();
     }
     lastTickDay = today;
     if (!state.runningSince) {
@@ -1641,40 +1552,19 @@
       tickId = setTimeout(tick, nextMidnight(Date.now()) - Date.now() + 1000);   // au repos : réveil à minuit
       return;
     }
-
     const totals = liveTotals();
     const ts = todaySec(totals);
-    const pill = $('#pill-clock');
-    if (pill) pill.innerHTML = clockHTML(runningElapsed());
-    if (state.tab === 'home') {
-      const clock = $('#clock');
-      if (clock) clock.innerHTML = clockHTML(ts);
-      const lb = $('#ring-label');
-      if (lb && Date.now() >= savedUntil) { lb.textContent = t().sessionLbl(fmtClock(runningElapsed())); lb.classList.remove('ok'); }
-      const goal = $('#ring-goal');
-      if (goal) {
-        goal.setAttribute('stroke-dashoffset', goalOffset(ts).toFixed(2));
-        goal.setAttribute('class', goalClass(ts));
-      }
-      const m = Math.floor(ts / 60);
-      const tm = $('#today-min');
-      if (tm) tm.textContent = nb(m);
-      const tu = $('#today-unit');
-      if (tu) tu.textContent = t().minUnit(m);
-      if (reducedMotion()) setRing(minuteFrac());
-      else if (!ringRaf) startRing();
-    } else if (state.tab === 'stats') {
+    setClock($('#pill-clock'), runningElapsed());
+    if (!state.view && state.tab === 'home') patchHome(totals);
+    else if (!state.view && state.tab === 'stats') {
       const m = Math.floor(runningElapsed() / 60);
-      if (m !== lastStatsMin) {
-        if (lastStatsMin !== -1) { const y = $('#body').scrollTop; renderBody(true); $('#body').scrollTop = y; }
-        lastStatsMin = m;
-      }
+      if (m !== lastStatsMin && lastStatsMin !== -1) rerenderHere();
+      lastStatsMin = m;
     }
     const goalSec = state.goalMin * 60;
     if (prevTodaySec !== null && prevTodaySec < goalSec && ts >= goalSec) toast(t().goalDone);
     prevTodaySec = ts;
-    const ms = 1000 - ((Date.now() - state.runningSince) % 1000) + 15;
-    tickId = setTimeout(tick, ms);
+    tickId = setTimeout(tick, 1000 - ((Date.now() - state.runningSince) % 1000) + 15);
   }
 
   /* chrono oublié : on demande avant d'enregistrer des heures fantômes */
@@ -1704,9 +1594,12 @@
   }
 
   function afterRunChange() {
-    renderChrome();
-    if (state.tab === 'home') patchHome();
-    else if (state.tab === 'stats') renderBody(true);
+    const slot = $('.run-slot');
+    if (slot) slot.innerHTML = runSlotHTML();
+    if (!state.view) {
+      if (state.tab === 'home') patchHome();
+      else if (state.tab === 'stats') rerenderHere();
+    }
     tick();
   }
 
@@ -1717,9 +1610,9 @@
     const end = Math.min(endMs || Date.now(), Date.now());
     const sec = Math.max(0, Math.floor((end - since) / 1000));
     state.runningSince = null;
+    savedUntil = 0;
     if (sec < MIN_SESSION_SEC) {
       save();
-      savedUntil = 0;
       afterRunChange();
       toast(t().tooShort);
       return;
@@ -1731,12 +1624,12 @@
     save();
     savedText = t().saved(fmtDur(sec));
     savedUntil = Date.now() + 3200;
-    setTimeout(() => { if (state.tab === 'home' && !state.runningSince) patchHome(); }, 3400);
+    setTimeout(() => { if (!state.runningSince) patchHome(); }, 3400);
     afterRunChange();
     toast(savedText, {
       duration: 6000,
       actions: [{ label: t().undo, fn: () => {
-        state.sessions.splice(state.sessions.length - parts.length, parts.length);
+        state.sessions = state.sessions.filter((s) => parts.indexOf(s) === -1);
         state.best = prevBest;
         savedUntil = 0;
         save();
@@ -1755,37 +1648,28 @@
     announce(t().recordingSR);
   }
 
-  /* met à jour la valeur d'un stepper sans re-rendre l'écran */
-  function patchStepper(btn, html) {
-    const row = btn.closest('.set-row');
-    const val = row && row.querySelector('.goal-val');
-    if (val) val.innerHTML = html;
-    else renderBody(true);
-  }
-
-  // ── Statut des sourates ─────────────────────────────────
+  // ── État des sourates ───────────────────────────────────
   function setSurahStatus(n, next, fromList) {
     const cur = state.statuses[n];
     if (next) state.statuses[n] = next; else delete state.statuses[n];
+    // une révision tirée au sort n'a plus lieu d'être si la sourate n'est plus mémorisée
+    const dropped = next !== 'l' && revSession && !revSession.manual && revSession.surah === n ? revSession : null;
+    if (dropped) { revSession = null; persistRev(); }
     save();
-    const s = QURAN.surahs[n - 1];
+    const s = surahOf(n);
     // mise à jour en place : la ligne ne saute pas et ne disparaît pas
-    const row = $('#body [data-row="' + n + '"]');
-    if (row) {
-      const st = state.statuses[n] || '';
-      row.querySelector('.num-badge').classList.toggle('on', st === 'l');
-      const dot = row.querySelector('.status-dot');
-      dot.className = 'status-dot ' + st;
-      dot.innerHTML = st === 'l' ? CHECK_SVG : '';
-      row.querySelector('.status-btn').setAttribute('aria-label', t().statusBtn(surahLabel(s), t().status[st || 'none']));
+    const btn = $('#body [data-row="' + n + '"] .st');
+    if (btn) {
+      btn.innerHTML = dotHTML(next || '');
+      btn.setAttribute('aria-label', t().statusBtn(surahLabel(s), t().status[next || 'none']));
     }
-    const sub = $('#learned-sub');
-    if (sub) sub.textContent = t().surahsSub(learnedCount(), 114);
-    const legend = $('.status-legend');
-    if (legend && Object.keys(state.statuses).length) legend.remove();
+    setText($('#learned-sub'), t().surahsSub(learnedCount(), 114));
     if (fromList && cur === 'l' && !next) {
       toast(t().statusChanged(surahLabel(s), t().status.none), {
-        actions: [{ label: t().undo, fn: () => setSurahStatus(n, 'l', true) }]
+        actions: [{ label: t().undo, fn: () => {
+          setSurahStatus(n, 'l', true);
+          if (dropped) { revSession = dropped; persistRev(); }
+        } }]
       });
     }
   }
@@ -1795,33 +1679,93 @@
   }
 
   // ── Navigation ──────────────────────────────────────────
+  const hasFocus = () => !!document.activeElement && document.activeElement !== document.body;
+
   function goTab(id) {
-    const body = $('#body');
     if (id === state.tab) {
-      if (body.scrollTop > 0) {
-        // en douceur sur une courte distance ; instantané dans une longue sourate
-        const far = body.scrollTop > 3 * body.clientHeight;
-        body.scrollTo({ top: 0, behavior: reducedMotion() || far ? 'auto' : 'smooth' });
-        return;
-      }
-      if (id === 'surahs' && state.reader) closeReader(true);
+      // déjà là : retour en haut, en douceur sur une courte distance
+      const far = bodyEl.scrollTop > 3 * bodyEl.clientHeight;
+      bodyEl.scrollTo({ top: 0, behavior: reducedMotion() || far ? 'auto' : 'smooth' });
       return;
     }
-    if (state.tab === 'review' && revSession) revScroll = body.scrollTop;
-    if (readerOpen()) { state.reader.verse = currentReaderVerse(); readerPx = body.scrollTop; }
-    const from = state.tab;
     state.tab = id;
-    if (id === 'surahs' && !state.reader && from !== 'surahs') { query = ''; listScroll = null; }
-    if (id === 'stats') lastStatsMin = -1;
-    if (id !== 'review') drawArmed = false;
+    if (id === 'surahs') query = '';
+    pickedDay = null;
+    lastStatsMin = -1;
     save();
     renderChrome();
-    const reopenVerse = id === 'surahs' && state.reader ? state.reader.verse : null;
-    renderBody(true);
-    if (id === 'surahs' && state.reader && readerPx !== null) { body.scrollTop = readerPx; readerPx = null; }   // retour exact
-    else if (reopenVerse && reopenVerse > 1) scrollToVerse(reopenVerse, false);
-    else if (id === 'review' && revSession) { if (revScroll) body.scrollTop = revScroll; else revPosition(); }
-    else body.scrollTop = 0;
+    renderBody();
+    bodyEl.scrollTop = 0;
+  }
+  function showSurahs(f) {
+    filter = f; query = ''; sortMode = 'mushaf';
+    if (state.tab === 'surahs') { renderBody(); bodyEl.scrollTop = 0; } else goTab('surahs');
+  }
+
+  /* avant d'ouvrir une vue : retenir où l'on était */
+  function leaveListOrReader() {
+    if (state.view === 'reader') { state.reader.verse = currentVerse(); readerPos = bodyEl.scrollTop; }
+    else if (!state.view) { listScroll = bodyEl.scrollTop; state.reader = null; readerPos = null; }
+  }
+
+  function openReader(n, verse, flash) {
+    if (!state.view) leaveListOrReader();      // « sourate suivante » garde la position de la liste
+    const kb = hasFocus();
+    state.view = 'reader';
+    state.reader = { surah: n, verse: verse || 1 };
+    readerPos = null;
+    panelOpen = false;
+    save();
+    renderChrome();
+    renderBody();
+    bodyEl.scrollTop = 0;
+    viewVerse = state.reader.verse;
+    if (verse > 1) scrollToVerse(verse, flash);
+    if (kb) $('#sh-name').focus({ preventScroll: true });
+  }
+
+  /* flèche ou glissement : révision → lecteur (si elle en vient) → onglet */
+  function goBack() {
+    const kb = hasFocus();
+    panelOpen = false;
+    if (state.view === 'session') {
+      if (revSession && revComplete()) revSession = null;
+      persistRev();
+      if (state.reader) {
+        state.view = 'reader';
+        save();
+        renderChrome();
+        renderBody();
+        viewVerse = state.reader.verse;
+        if (readerPos !== null) bodyEl.scrollTop = readerPos; else scrollToVerse(viewVerse);
+        readerPos = null;
+        return;
+      }
+    }
+    const n = state.reader ? state.reader.surah : 0;
+    state.view = null;
+    state.reader = null;
+    save();
+    renderChrome();
+    renderBody();
+    if (state.tab !== 'surahs') { bodyEl.scrollTop = 0; return; }
+    const row = n && bodyEl.querySelector('[data-row="' + n + '"]');
+    if (listScroll !== null) bodyEl.scrollTop = listScroll;
+    else if (row) row.scrollIntoView({ block: 'center' });
+    listScroll = null;
+    if (kb && row) row.querySelector('.srow-main').focus({ preventScroll: true });
+  }
+
+  /* le lecteur devient révision : reprend celle en cours sur ce passage, sinon part du verset lu */
+  function reviewThis() {
+    const n = state.reader.surah;
+    const at = currentVerse(), bm = state.bookmark;
+    const from = at > 1 ? at : (bm && bm.surah === n ? bm.verse : (state.revCursor[n] || 1));
+    const same = revPending() && revSession.surah === n && (from >= revSession.from && from <= revSession.to);
+    const prev = !same && revSession ? revSession : null;
+    if (!same) revSession = makeSession(n, from, true);
+    enterSession(same && revDoneCount() > 1);
+    if (prev) offerUndoRev(prev);
   }
 
   function restoreFocus(sel) {
@@ -1829,277 +1773,197 @@
     const a = document.activeElement;
     if (a && a !== document.body && a.isConnected) return;
     const x = document.querySelector(sel);
-    if (x) x.focus();
+    if (x) x.focus({ preventScroll: true });
   }
   function focusSelector(el) {
     if (!(el === document.activeElement || el.contains(document.activeElement))) return null;
     let sel = '[data-action="' + el.dataset.action + '"]';
-    for (const k of ['tab', 'f', 'v', 'n']) if (el.dataset[k]) sel += '[data-' + k + '="' + el.dataset[k] + '"]';
+    for (const k of ['tab', 'f', 'v', 'n', 'i']) if (el.dataset[k]) sel += '[data-' + k + '="' + el.dataset[k] + '"]';
     return sel;
+  }
+
+  // ── Actions ─────────────────────────────────────────────
+  const justDone = () => Date.now() - revDoneAt < 600;   // le dernier « révéler » ne doit pas déclencher la suite
+
+  const ACTIONS = {
+    'tab': (el) => goTab(el.dataset.tab),
+    'back': goBack,
+    'toggle-run': toggleRun,
+    'panel': () => {
+      panelOpen = !panelOpen;
+      $('[data-action="panel"]').setAttribute('aria-expanded', String(panelOpen));
+      renderPanel();
+    },
+
+    // accueil
+    'resume': () => { if (state.bookmark) openReader(state.bookmark.surah, state.bookmark.verse, true); },
+    'memorize': () => {
+      const p = withStatus('p'), bm = state.bookmark;
+      if (p.length === 1) openReader(p[0].n, bm && bm.surah === p[0].n ? bm.verse : 0, true);
+      else showSurahs('p');
+    },
+    'go-surahs': () => showSurahs('all'),
+
+    // liste
+    'cycle': (el) => cycleSurah(Number(el.dataset.n)),
+    'filter': (el) => { filter = el.dataset.f; renderBody(); },
+    'sort-next': () => { sortMode = { mushaf: 'length', length: 'status', status: 'mushaf' }[sortMode]; renderBody(); },
+    'clear-search': (el) => {
+      query = '';
+      const i = $('[data-input="search"]');
+      i.value = '';
+      i.focus();
+      el.hidden = true;
+      refreshList();
+    },
+    'open-surah': (el) => openReader(Number(el.dataset.n)),
+
+    // lecteur
+    'mark-verse': (el) => {
+      const n = state.reader.surah, v = Number(el.dataset.v), prev = state.bookmark;
+      const move = (bm) => { state.bookmark = bm; save(); paintBookmark(); };
+      if (prev && prev.surah === n && prev.verse === v) {
+        toast(t().bmHere, { actions: [{ label: t().bmRemove, fn: () => {
+          move(null);
+          toast(t().bmRemoved, { actions: [{ label: t().undo, fn: () => move(prev) }] });
+        } }] });
+        return;
+      }
+      move({ surah: n, verse: v });
+      toast(t().bmSet(surahLabel(surahOf(n)), v), { actions: [{ label: t().undo, fn: () => move(prev) }] });
+    },
+    'goto-bookmark': () => { if (state.bookmark) scrollToVerse(state.bookmark.verse, true); },
+    'set-status': (el) => { setSurahStatus(state.reader.surah, el.dataset.v === 'none' ? undefined : el.dataset.v, false); pressSeg(el); },
+    'review-this': reviewThis,
+
+    // révision
+    'draw': () => {
+      if (justDone()) return;
+      const prev = revSession;
+      if (!drawSurah()) return;
+      enterSession(false);
+      offerUndoRev(prev);
+    },
+    'resume-rev': () => { if (revSession) enterSession(true); },
+    'next-passage': () => {
+      if (justDone()) return;
+      revSession = makeSession(revSession.surah, revSession.to + 1, revSession.manual);
+      enterSession(false);
+    },
+    'restart-rev': () => {
+      const prev = revSession;
+      revSession = Object.assign({}, prev, { revealed: firstOnly(prev.revealed.length) });
+      enterSession(false);
+      offerUndoRev(prev);
+    },
+    'close-rev': () => { if (!justDone()) goBack(); },
+    'reveal-verse': (el) => revealVerse(Number(el.dataset.v)),
+    'reveal-next': () => revealVerse(nextMasked()),
+    'reveal-all': () => {
+      const s = surahOf(revSession.surah);
+      keepPlace(() => {
+        revSession.revealed = revSession.revealed.map(() => true);
+        document.querySelectorAll('#body .verse-seg.masked').forEach((seg) => unmask(seg, s));
+      });
+      completeRev();
+      persistRev();
+      renderFoot();
+    },
+
+    // statistiques
+    'pick-day': (el) => {
+      const i = Number(el.dataset.i);
+      pickedDay = pickedDay === i ? null : i;
+      document.querySelectorAll('.wday').forEach((b, k) => b.setAttribute('aria-pressed', String(pickedDay === k)));
+      setText($('#week-val'), weekValText(last7(liveTotals())));
+    },
+    'hist-mode': (el) => { histMode = el.dataset.v; pressSeg(el); $('#hist').innerHTML = histHTML(liveTotals()); },
+
+    // apparence et réglages
+    'theme': () => setTheme(state.theme === 'night' ? 'cream' : 'night'),
+    'set-theme': (el) => setTheme(el.dataset.v),
+    'lang': () => setLang(isAr() ? 'fr' : 'ar'),
+    'set-lang': (el) => setLang(el.dataset.v),
+    'goal-dec': () => setGoal(-GOAL_STEP),
+    'goal-inc': () => setGoal(GOAL_STEP),
+    'qs-dec': () => setTextLevel(qsLevel() - 1),
+    'qs-inc': () => setTextLevel(qsLevel() + 1),
+    'set-taj': (el) => { pressSeg(el); setTajweed(el.dataset.v === 'on'); },
+
+    // données et application
+    'export-data': exportData,
+    'import-data': () => $('#import-file').click(),
+    'reset-data': resetData,
+    'check-update': checkUpdate,
+    'toast-act': (el) => {
+      const a = toastActs[Number(el.dataset.i)];
+      closeToast();
+      if (a) a.fn();
+    },
+    'dismiss-toast': closeToast,
+    'retry': boot
+  };
+
+  function setTheme(v) {
+    state.theme = v;
+    save();
+    applyChrome();
+    if (!state.view) renderTop();
+    const b = $('[data-action="set-theme"][data-v="' + v + '"]');
+    if (b) pressSeg(b);
+  }
+  function setLang(v) {
+    state.lang = v;
+    save();
+    applyChrome();
+    renderChrome();
+    rerenderHere();
+  }
+  function setGoal(d) {
+    state.goalMin = Math.min(GOAL_MAX, Math.max(GOAL_MIN, state.goalMin + d));
+    save();
+    $('#goal-val').innerHTML = goalValHTML();
+  }
+  /* taille du texte : seule la variable CSS change, le passage lu reste en place */
+  function setTextLevel(lvl) {
+    const before = qsLevel();
+    setQsLevel(lvl);
+    if (qsLevel() === before) return;
+    keepPlace(applyChrome);
+    readerPos = null;                         // position en pixels : plus valable à une autre taille
+    save();
+    const v = $('#qs-val');
+    if (v) v.innerHTML = qsValHTML();
+  }
+  function setTajweed(on) {
+    state.tajweed = on;
+    save();
+    const show = () => { renderPanel(); rerenderHere(); };
+    if (!on || TAJ) { show(); return; }
+    loadTajweed().then(() => { if (state.tajweed) show(); }).catch(() => {
+      state.tajweed = false;
+      save();
+      show();
+      toast(t().tajFail);
+    });
   }
 
   // ── Événements ──────────────────────────────────────────
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-action]');
-    if (!el) return;
-    const action = el.dataset.action;
+    const act = el && ACTIONS[el.dataset.action];
+    if (!act) return;
     const refocus = focusSelector(el);
-    switch (action) {
-      case 'tab': goTab(el.dataset.tab); break;
-      case 'toggle-run': toggleRun(); break;
-      case 'cycle': cycleSurah(Number(el.dataset.n)); break;
-      case 'filter': filter = el.dataset.f; renderBody(true); break;
-      case 'sort-next':
-        sortMode = { mushaf: 'length', length: 'status', status: 'mushaf' }[sortMode];
-        renderBody(true);
-        break;
-      case 'clear-search': {
-        query = '';
-        const i = $('.search');
-        if (i) { i.value = ''; i.focus(); }
-        el.hidden = true;
-        const l = $('#surah-list');
-        if (l) l.innerHTML = surahListHTML();
-        break;
-      }
-      case 'open-surah': openReader(Number(el.dataset.n)); break;
-      case 'back-surahs': closeReader(); break;
-      case 'mark-verse': {
-        const n = readerSurah();
-        if (!n) break;
-        const v = Number(el.dataset.v);
-        const prev = state.bookmark;
-        if (prev && prev.surah === n && prev.verse === v) break;   // retoucher ne retire plus le signet
-        state.bookmark = { surah: n, verse: v };
-        save();
-        document.querySelectorAll('#body .verse-seg.bookmarked').forEach((x) => { x.classList.remove('bookmarked'); x.removeAttribute('aria-current'); });
-        el.classList.add('bookmarked');
-        el.setAttribute('aria-current', 'true');
-        refreshBmChip();
-        const s = QURAN.surahs[n - 1];
-        toast(t().bmSet(surahLabel(s), v), prev ? { actions: [{ label: t().undo, fn: () => {
-          state.bookmark = prev;
-          save();
-          document.querySelectorAll('#body .verse-seg.bookmarked').forEach((x) => { x.classList.remove('bookmarked'); x.removeAttribute('aria-current'); });
-          if (prev.surah === readerSurah()) {
-            const seg = $('#body .reader-text [data-v="' + prev.verse + '"]');
-            if (seg) { seg.classList.add('bookmarked'); seg.setAttribute('aria-current', 'true'); }
-          }
-          refreshBmChip();
-        } }] } : {});
-        break;
-      }
-      case 'goto-bookmark':
-        if (state.bookmark && state.bookmark.surah === readerSurah()) scrollToVerse(state.bookmark.verse, true);
-        break;
-      case 'resume':
-        if (state.bookmark) openReader(state.bookmark.surah, state.bookmark.verse, true);
-        break;
-      case 'clear-bookmark': {
-        const prev = state.bookmark;
-        state.bookmark = null;
-        save();
-        const card = $('.resume-card');
-        if (card) card.remove();
-        toast(t().resumeClear, { actions: [{ label: t().undo, fn: () => { state.bookmark = prev; save(); if (state.tab === 'home') renderBody(true); } }] });
-        break;
-      }
-      case 'set-status': {
-        const n = readerSurah();
-        if (!n) break;
-        setSurahStatus(n, el.dataset.v === 'none' ? undefined : el.dataset.v, false);
-        el.parentNode.querySelectorAll('.seg-btn').forEach((b) => {
-          b.classList.toggle('on', b === el);
-          b.setAttribute('aria-pressed', String(b === el));
-        });
-        break;
-      }
-      case 'review-this': {
-        const n = readerSurah();
-        if (!n) break;
-        const cur = currentReaderVerse();
-        const bm = state.bookmark;
-        const from = cur > 1 ? cur : (bm && bm.surah === n ? bm.verse : (state.revCursor[n] || 1));
-        state.reader.verse = cur;
-        readerPx = $('#body').scrollTop;
-        const prevRev = revSession && !revComplete() && revDoneCount() > 1 && revSession.surah !== n ? revSession : null;
-        revSession = makeSession(n, from, true);
-        revScroll = 0;
-        persistRev();
-        if (prevRev) toast(t().revReplaced, { duration: 7000, actions: [{ label: t().undo, fn: () => {
-          revSession = prevRev; revScroll = 0; persistRev(); if (state.tab === 'review') { renderBody(true); revPosition(); }
-        } }] });
-        state.tab = 'review';
-        save();
-        renderChrome();
-        renderBody(true);
-        $('#body').scrollTop = 0;
-        break;
-      }
-      case 'draw': {
-        if (armAbandon(el)) break;
-        drawArmed = false;
-        clearTimeout(drawTimer);
-        drawSurah();
-        renderBody(true);
-        $('#body').scrollTop = 0;
-        break;
-      }
-      case 'next-passage': {
-        if (!revSession) break;
-        const n = revSession.surah;
-        revSession = makeSession(n, state.revCursor[n] || revSession.to + 1, revSession.manual);
-        persistRev();
-        renderBody(true);
-        $('#body').scrollTop = 0;
-        break;
-      }
-      case 'close-rev': {
-        if (armAbandon(el)) break;
-        const wasManual = revSession && revSession.manual;
-        revSession = null;
-        persistRev();
-        if (wasManual && state.reader) {       // révision lancée depuis le lecteur : on y retourne
-          state.tab = 'surahs';
-          save();
-          renderChrome();
-          renderBody(true);
-          if (readerPx !== null) { $('#body').scrollTop = readerPx; readerPx = null; } else scrollToVerse(state.reader.verse, false);
-          break;
-        }
-        renderBody(true);
-        $('#body').scrollTop = 0;
-        break;
-      }
-      case 'reveal-verse': {
-        if (!revSession) break;
-        const v = Number(el.dataset.v);
-        const s = QURAN.surahs[revSession.surah - 1];
-        revSession.revealed[v - revSession.from] = true;
-        el.classList.remove('masked');
-        el.removeAttribute('data-action');
-        el.removeAttribute('role');
-        el.removeAttribute('tabindex');
-        el.removeAttribute('aria-label');
-        el.innerHTML = verseHTML(s.n, v, s.verses[v - 1]) + verseNumHTML(v);
-        if (revComplete()) completeRev();
-        persistRev();
-        refreshRevBar();
-        revealScroll(v);
-        if (refocus) { const nx = $('#body .verse-seg.masked'); (nx || $('#rev-count')).focus({ preventScroll: true }); }
-        break;
-      }
-      case 'reveal-all': {
-        if (!revSession) break;
-        const s = QURAN.surahs[revSession.surah - 1];
-        const anchor = $('#rev-bar');
-        const y0 = anchor ? anchor.getBoundingClientRect().top : 0;
-        revSession.revealed = revSession.revealed.map(() => true);
-        document.querySelectorAll('#body .verse-seg.masked').forEach((seg) => {
-          const v = Number(seg.dataset.v);
-          seg.classList.remove('masked');
-          ['data-action', 'role', 'tabindex', 'aria-label'].forEach((a) => seg.removeAttribute(a));
-          seg.innerHTML = verseHTML(s.n, v, s.verses[v - 1]) + verseNumHTML(v);
-        });
-        completeRev();
-        persistRev();
-        refreshRevBar();
-        if (anchor) $('#body').scrollTop += anchor.getBoundingClientRect().top - y0;
-        break;
-      }
-      case 'go-surahs':
-        filter = 'all'; query = ''; sortMode = 'mushaf';
-        state.tab = 'surahs'; state.reader = null; save(); renderChrome(); renderBody(true);
-        $('#body').scrollTop = 0;
-        break;
-      case 'theme':
-      case 'set-theme':
-        state.theme = action === 'theme' ? (state.theme === 'night' ? 'cream' : 'night') : el.dataset.v;
-        save();
-        applyChrome();
-        renderChrome();
-        if (state.tab === 'settings') { const y = $('#body').scrollTop; renderBody(true); $('#body').scrollTop = y; }
-        break;
-      case 'lang':
-      case 'set-lang': {
-        const keepVerse = readerOpen() ? currentReaderVerse() : null;
-        const y = $('#body').scrollTop;
-        readerPx = null;
-        state.lang = action === 'lang' ? (isAr() ? 'fr' : 'ar') : el.dataset.v;
-        save();
-        render(true);
-        if (keepVerse) scrollToVerse(keepVerse, false);
-        else $('#body').scrollTop = y;
-        break;
-      }
-      case 'goal-dec':
-      case 'goal-inc': {
-        const d = action === 'goal-inc' ? GOAL_STEP : -GOAL_STEP;
-        state.goalMin = Math.min(GOAL_MAX, Math.max(GOAL_MIN, state.goalMin + d));
-        save();
-        patchStepper(el, goalValHTML());
-        break;
-      }
-      case 'qs-dec':
-      case 'qs-inc':
-        readerPx = null;
-        setQsLevel(qsLevel() + (action === 'qs-inc' ? 1 : -1));
-        save();
-        applyChrome();
-        patchStepper(el, qsValHTML());
-        break;
-      case 'set-taj': {
-        state.tajweed = el.dataset.v === 'on';
-        save();
-        const y = $('#body').scrollTop;
-        if (state.tajweed && !TAJ) {
-          loadTajweed().then(() => { if (state.tab === 'settings') { const y2 = $('#body').scrollTop; renderBody(true); $('#body').scrollTop = y2; restoreFocus(refocus); } })
-            .catch(() => {
-              state.tajweed = false;
-              save();
-              if (state.tab === 'settings') renderBody(true);
-              toast(t().tajFail);
-            });
-        }
-        renderBody(true);
-        $('#body').scrollTop = y;
-        break;
-      }
-      case 'export-data': exportData(); break;
-      case 'import-data': { const f = $('#import-file'); if (f) f.click(); break; }
-      case 'reset-data': resetData(el); break;
-      case 'check-update': checkUpdate(); break;
-      case 'reload-app': location.reload(); break;
-      case 'toast-act': {
-        const a = toastActs[Number(el.dataset.i)];
-        closeToast();
-        if (a && a.fn) a.fn();
-        break;
-      }
-      case 'dismiss-toast': closeToast(); break;
-      case 'retry': boot(); break;
-    }
+    act(el);
     restoreFocus(refocus);
   });
 
-  /* après une révélation : faire apparaître le prochain verset masqué s'il passe sous la barre */
-  function revealScroll(v) {
-    const cur = $('#body .verse-seg[data-v="' + v + '"]');
-    const next = $('#body .verse-seg.masked[data-v="' + (v + 1) + '"]');
-    const bar = $('#rev-bar');
-    if (!cur || !next || !bar) return;
-    const body = $('#body');
-    const r = next.getClientRects()[0];
-    const limit = bar.getBoundingClientRect().top - 20;
-    if (!r || r.bottom <= limit) return;
-    const topInset = body.getBoundingClientRect().top + parseFloat(getComputedStyle(body).paddingTop);
-    // ne jamais faire sortir par le haut le début du verset qu'on vient de révéler
-    const d = Math.min(r.bottom - limit + 40, cur.getClientRects()[0].top - topInset);
-    if (d > 0) body.scrollBy({ top: d, behavior: reducedMotion() ? 'auto' : 'smooth' });
-  }
-
   document.addEventListener('keydown', (e) => {
     const tg = e.target;
+    if (e.key === 'Escape' && state.view) {
+      if (panelOpen) ACTIONS.panel(); else goBack();
+      return;
+    }
     if (!tg || !tg.matches) return;
     if (e.key === 'Enter' && tg.matches('[data-input="search"]')) {
       e.preventDefault();
@@ -2123,19 +1987,16 @@
     const v = parseInt(westNum(input.value), 10);
     input.value = '';
     input.blur();
-    const n = readerSurah();
-    if (!n || !v) return;
-    const len = QURAN.surahs[n - 1].verses.length;
-    scrollToVerse(Math.min(Math.max(1, v), len), true);
+    if (state.view !== 'reader' || !v) return;
+    if (panelOpen) ACTIONS.panel();
+    scrollToVerse(Math.min(Math.max(1, v), surahOf(state.reader.surah).verses.length), true);
   }
 
   document.addEventListener('input', (e) => {
     if (e.target.matches && e.target.matches('[data-input="search"]')) {
       query = e.target.value;
-      const c = $('.search-clear');
-      if (c) c.hidden = !query;
-      const list = $('#surah-list');
-      if (list) list.innerHTML = surahListHTML();
+      $('.search-clear').hidden = !query;
+      refreshList();
     }
   });
 
@@ -2148,43 +2009,71 @@
     }
   });
 
+  function keepReaderVerse() { if (QURAN && state.view === 'reader') state.reader.verse = currentVerse(); }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      if (readerOpen()) state.reader.verse = currentReaderVerse();
+      keepReaderVerse();
       save();
-    } else {
-      if (state.tab === 'home') patchHome();
-      renderChrome();
+    } else if (QURAN) {
+      const hd = $('#home-date');
+      if (hd) hd.innerHTML = dateHTML();
+      patchHome();
       tick();
       checkStaleRun();
     }
     syncWakeLock();
   });
-  window.addEventListener('pagehide', () => {
-    if (readerOpen()) state.reader.verse = currentReaderVerse();
-    save();
+  window.addEventListener('pagehide', () => { keepReaderVerse(); save(); });
+
+  /* l'app ouverte deux fois (onglet + app installée) : on reprend ce que l'autre vient d'écrire */
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY || !e.newValue || !QURAN) return;
+    state = Object.assign(loadState(), { tab: state.tab, view: state.view, reader: state.reader, rev: state.rev });
+    applyChrome();
+    renderTop();
+    if (!state.view) rerenderHere(); else paintBookmark();
+    tick();
   });
 
-  const bodyEl = document.getElementById('body');
-  bodyEl.addEventListener('scroll', trackReaderScroll, { passive: true });
+  bodyEl.addEventListener('scroll', trackScroll, { passive: true });
 
-  // ── Geste de retour (glisser vers l'extérieur dans le lecteur) ──
-  let swipeStart = null;
-  bodyEl.addEventListener('touchstart', (e) => {
-    swipeStart = e.touches.length === 1 && !(e.target.closest && e.target.closest('input'))
-      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() }
-      : null;
+  /* rotation de l'écran : le texte se recompose, on reste sur le même verset */
+  let lastWidth = window.innerWidth;
+  window.addEventListener('resize', () => {
+    if (window.innerWidth === lastWidth) return;     // clavier iOS : la largeur ne change pas
+    lastWidth = window.innerWidth;
+    if (!state.view || !QURAN) return;
+    clearTimeout(trackTimer);
+    if (viewVerse > (state.view === 'session' ? revSession.from : 1)) scrollToVerse(viewVerse);
+  });
+
+  // ── Gestes : glisser pour revenir, pincer pour agrandir le texte ──
+  let swipe = null, pinch = null;
+  const spread = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  appEl.addEventListener('touchstart', (e) => {
+    swipe = pinch = null;
+    if (!state.view) return;
+    if (e.touches.length === 1 && !(e.target.closest && e.target.closest('input'))) {
+      swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    } else if (e.touches.length === 2) {
+      pinch = { d: spread(e), scale: state.quranScale };
+    }
   }, { passive: true });
-  bodyEl.addEventListener('touchend', (e) => {
-    if (!swipeStart || !e.changedTouches.length) return;
-    const dx = e.changedTouches[0].clientX - swipeStart.x;
-    const dy = e.changedTouches[0].clientY - swipeStart.y;
-    const dt = Date.now() - swipeStart.t;
-    swipeStart = null;
+  appEl.addEventListener('touchmove', (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    const scale = Math.min(2, Math.max(1, pinch.scale * spread(e) / pinch.d));
+    setTextLevel(Math.round((scale - 1) * (QS_LEVELS - 1) + 1));
+  }, { passive: true });
+  appEl.addEventListener('touchcancel', () => { swipe = pinch = null; }, { passive: true });
+  appEl.addEventListener('touchend', (e) => {
+    const s = swipe;
+    swipe = null;
+    if (!s || pinch || !state.view || !e.changedTouches.length) return;
+    const dx = e.changedTouches[0].clientX - s.x, dy = Math.abs(e.changedTouches[0].clientY - s.y);
     // geste franchement horizontal uniquement (une diagonale en lisant ne ferme rien)
-    if (dt > 700 || Math.abs(dx) < 80 || Math.abs(dy) > 40 || Math.abs(dx) < 3 * Math.abs(dy)) return;
-    const back = isAr() ? dx < 0 : dx > 0;       // sens du « retour » iOS selon la direction d'écriture
-    if (back && readerOpen()) closeReader();
+    if (Date.now() - s.t > 700 || Math.abs(dx) < 70 || dy > 45 || Math.abs(dx) < 2.5 * dy) return;
+    // de gauche à droite dans les deux langues ; l'arabe accepte aussi le sens d'iOS en écriture droite-gauche
+    if (dx > 0 || isAr()) goBack();
   }, { passive: true });
 
   // ── Démarrage ───────────────────────────────────────────
@@ -2199,53 +2088,50 @@
       s.fr = s.fr.replace(/'/g, '’');
       s.tr = s.tr.replace(/'/g, '’');
       /* Affichage uniquement : la police KFGQPC n'a pas de glyphe combinant pour
-         U+06ED (petit mîm bas) et dessine un cercle pointillé. Après une kasra,
+         U+06ED (petit mîm bas) et dessine un cercle pointillé. Après une kasra (U+0650),
          U+06E2 y est positionné sous la lettre, comme dans le Mushaf de Médine.
          Même longueur : les indices du tajwid restent valides. */
-      s.verses = s.verses.map((v) => v.replace(/ِۭ/g, 'ِۢ'));
+      s.verses = s.verses.map((v) => v.replace(/\u0650\u06ED/g, '\u0650\u06E2'));
     }
     return data;
+  }
+
+  /* se replacer dans le texte rouvert au lancement, puis une fois la police du Mushaf chargée */
+  function placeView() {
+    if (state.view === 'session') revPosition();
+    else if (state.view === 'reader' && state.reader.verse > 1) scrollToVerse(state.reader.verse);
   }
 
   function boot() {
     normalizeQuranScale();
     applyChrome();
-    renderChrome();
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persisted().then((p) => p || navigator.storage.persist()).catch(() => {});
     }
+    const font = document.fonts && document.fonts.load ? document.fonts.load('24px "Uthmanic Hafs"', 'ب').catch(() => {}) : Promise.resolve();
     fetch('data/quran.json')
       .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then((data) => {
         QURAN = prepareData(data);
-        if (state.reader && !QURAN.surahs[state.reader.surah - 1]) state.reader = null;
+        if (state.reader && !surahOf(state.reader.surah)) { state.reader = null; if (state.view === 'reader') state.view = null; }
         restoreRev();
-        if (state.tab === 'surahs' && state.reader) {
-          readerFrom = 'surahs';
-          pendingVerse = state.reader.verse > 1 ? { v: state.reader.verse, flash: false } : null;
-        }
+        renderChrome();
         renderBody();
-        if (state.tab === 'review' && revSession) {
-          const pos = () => revPosition();
-          if (document.fonts && document.fonts.ready) document.fonts.ready.then(pos); else pos();
+        placeView();
+        if (state.view) {
+          const y = bodyEl.scrollTop;
+          font.then(() => { if (Math.abs(bodyEl.scrollTop - y) < 2) placeView(); });
         }
         lastTickDay = dayKey(new Date());
         tick();
         checkStaleRun();
         if (state.tajweed) {
-          loadTajweed().then(() => {
-            if (readerOpen() || (state.tab === 'review' && revSession) || state.tab === 'settings') {
-              const y = $('#body').scrollTop;
-              renderBody(true);
-              $('#body').scrollTop = y;
-            }
-          }).catch(() => {});
+          loadTajweed().then(() => { if (state.view || state.tab === 'settings') rerenderHere(); }).catch(() => {});
         }
       })
       .catch(() => {
-        $('#body').innerHTML = '<div class="splash err">' +
-          '<p>تعذّر تحميل بيانات المصحف<br>Impossible de charger les données du Mushaf</p>' +
-          '<button class="btn btn-ghost" data-action="retry">↻</button></div>';
+        bodyEl.innerHTML = '<div class="empty"><p>تعذّر تحميل بيانات المصحف<br>Impossible de charger les données du Mushaf</p>' +
+          '<button class="link" data-action="retry">إعادة المحاولة · Réessayer</button></div>';
       });
   }
 

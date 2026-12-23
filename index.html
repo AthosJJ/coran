@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="ar" dir="rtl" data-theme="night">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
@@ -29,27 +29,39 @@
   <link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="icons/splash/splash-1206x2622.png">
   <link rel="apple-touch-startup-image" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="icons/splash/splash-1260x2736.png">
   <link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="icons/splash/splash-1320x2868.png">
+  <link rel="preload" href="fonts/IBMPlexSansArabic-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/UthmanicHafs.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    /* thème et langue posés avant le premier affichage : aucun éclair au démarrage */
+    (function (root) {
+      var s = {};
+      try { s = JSON.parse(localStorage.getItem('wird:v1')) || {}; } catch (e) { /* premier lancement */ }
+      var ar = s.lang ? s.lang === 'ar' : /^ar\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '');
+      root.dataset.theme = s.theme === 'cream' ? 'cream' : 'night';
+      root.lang = ar ? 'ar' : 'fr';
+      root.dir = ar ? 'rtl' : 'ltr';
+    })(document.documentElement);
+  </script>
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-  <div class="wird" id="app" data-theme="night">
-    <div class="wird-pattern"></div>
+  <div class="app" id="app">
+    <header class="topbar root" id="topbar"></header>
+    <div class="panel" id="panel" hidden></div>
 
-    <header class="topbar" id="topbar"></header>
-
-    <main class="wird-body" id="body">
+    <main class="body" id="body">
       <div class="splash">
-        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect x="5.5" y="5.5" width="13" height="13" stroke="currentColor" stroke-width="0.8"></rect>
-          <rect x="5.5" y="5.5" width="13" height="13" stroke="currentColor" stroke-width="0.8" transform="rotate(45 12 12)"></rect>
-          <circle cx="12" cy="12" r="2.4" stroke="currentColor" stroke-width="0.8"></circle>
+        <svg width="81" height="81" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.8" aria-hidden="true">
+          <rect x="5.5" y="5.5" width="13" height="13"></rect>
+          <rect x="5.5" y="5.5" width="13" height="13" transform="rotate(45 12 12)"></rect>
+          <circle cx="12" cy="12" r="2.4"></circle>
         </svg>
         <p>وِرد</p>
       </div>
     </main>
 
-    <nav class="tabbar" id="tabbar"></nav>
+    <div class="toast-slot" id="toast-slot"></div>
+    <footer class="foot" id="foot"></footer>
     <div id="sr-status" class="sr-only" role="status" aria-live="polite"></div>
   </div>
 

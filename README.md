@@ -4,14 +4,24 @@ PWA de suivi de lecture et de mémorisation du Coran (lecture **Ḥafṣ ʿan ʿ
 
 ## Fonctionnalités
 
-- **Chrono de lecture** — l'arc doré de l'anneau fait un tour complet par minute (comme un chronomètre) ; l'anneau intérieur montre la progression vers l'objectif du jour et passe au vert une fois atteint. Le grand chiffre donne la lecture du jour, le libellé la durée de la séance en cours. Hors de l'accueil, une pastille en haut de l'écran rappelle que le chrono tourne (un tap l'arrête). Les sessions sont découpées à minuit, un tap accidentel de moins de 10 s n'est pas compté, chaque session enregistrée peut être annulée, et un chrono resté ouvert plus de 3 h déclenche une question (saisir la durée réelle, tout garder ou ignorer).
-- **Suivi des 114 sourates** — trois états : non commencée → en cours de mémorisation → mémorisée (légende au premier lancement, annulation si une sourate mémorisée est décochée). **Recherche** tolérante (arabe sans harakāt, translittération, nom français, graphies françaises comme « nour » ou « yassine », numéro) avec bouton d'effacement, filtres et tri.
-- **Lecteur de sourate** — texte Uthmani intégral, barre collée en haut (retour, nom de la sourate, révision masquée, « aller au verset »), **signet de reprise** posé d'un tap (avec annulation), carte « Reprendre la lecture » sur l'accueil, fin de sourate avec « Sourate suivante » et choix du statut. La position de lecture survit aux changements d'onglet et à une relance de l'app ; l'écran reste allumé pendant la lecture.
-- **Révision masquée** — tirage pondéré par ancienneté de révision parmi les sourates mémorisées (ou révision d'une sourate précise depuis le lecteur). La sourate s'affiche masquée en pointillés (le premier verset visible), on révèle chaque verset d'un tap après l'avoir récité. Les longues sourates (plus de 40 versets) se révisent **par passages de 20 versets**, qui s'enchaînent d'une fois sur l'autre. La session survit à une relance ; abandonner une révision entamée demande confirmation.
+- **Accueil** — le chrono, puis au plus trois suites, chacune à un tap : *Reprendre la lecture* (au signet), *Continuer à mémoriser* (les sourates en cours), *Réviser*.
+- **Chrono de lecture** — le grand chiffre donne la lecture du jour ; pendant une séance, l'arc doré avance d'un cran par seconde et fait un tour par minute. La petite barre sous l'heure montre l'objectif du jour et passe au vert une fois atteint. Le chrono se lance aussi depuis le texte, et une pastille en haut de l'écran rappelle qu'il tourne (un tap l'arrête). Les séances sont découpées à minuit, un tap accidentel de moins de 10 s n'est pas compté, chaque séance enregistrée peut être annulée, et un chrono resté ouvert plus de 3 h déclenche une question (saisir la durée réelle, tout garder ou ignorer).
+- **Suivi des 114 sourates** — trois états : à apprendre → en cours → mémorisée, d'un tap sur le cercle (légende au premier lancement, annulation si une sourate mémorisée est décochée). **Recherche** tolérante (arabe sans harakāt, translittération, nom français, graphies françaises comme « nour » ou « yassine », numéro) avec bouton d'effacement, filtres et tri.
+- **Lecteur de sourate** — texte Uthmani intégral en plein écran, sans barre d'onglets. En haut : retour, nom de la sourate, chrono, options d'affichage (taille du texte, tajwid, thème, aller au verset) et « Réviser de mémoire » (l'œil barré). Un tap sur un verset pose le **signet de reprise**, un pincement change la taille du texte, un glissement de gauche à droite revient en arrière. En fin de sourate : son état, la révision de mémoire et la sourate suivante. La position survit aux changements d'onglet, à une rotation et à une relance ; l'écran reste allumé pendant la lecture.
+- **Révision masquée** — tirage pondéré par ancienneté de révision parmi les sourates mémorisées (ou révision d'une sourate précise depuis le lecteur). La sourate s'affiche en pointillés, premier verset visible ; après avoir récité le suivant, on le révèle en le touchant ou avec le grand bouton sous le pouce. Le texte ne bouge pas à la révélation. Les longues sourates (plus de 40 versets) se révisent **par passages de 20 versets**, qui s'enchaînent d'une fois sur l'autre. Une révision entamée survit à une relance ; en tirer une autre peut être annulé.
 - **Tajwid coloré** (optionnel) — voir la section dédiée ci-dessous.
-- **Statistiques** — sourates mémorisées et part du Mushaf réellement couverte (en versets), temps total, série de jours avec record, barres des 7 derniers jours avec ligne d'objectif, historiques par jour et par semaine, mis à jour en direct pendant une séance.
+- **Statistiques** — sourates mémorisées et part du Mushaf réellement couverte (en versets), temps total, série de jours avec record, barres des 7 derniers jours avec ligne d'objectif, historique par jour ou par semaine, mis à jour en direct pendant une séance.
 - **Réglages** — thème nuit/jour, langue arabe (RTL) / français (LTR), objectif quotidien, taille du texte coranique (1 → 10, avec aperçu), tajwid, export/import JSON (avec confirmation et annulation), réinitialisation (double geste, annulable, les réglages sont conservés), recherche de mise à jour.
 - **Accessibilité** — contrastes conformes WCAG AA dans les deux thèmes, cibles tactiles de 44 px, accords grammaticaux arabes (العدد والمعدود) et français, compatibilité VoiceOver (annonces, états, focus conservé), respect de « réduire les animations ».
+
+## Principes d'interface
+
+L'app sert à lire et à mémoriser : tout ce qui n'aide pas à cela est retiré.
+
+- **Le texte d'abord** : rien derrière, rien par-dessus. Le lecteur et la révision occupent tout l'écran.
+- **Aplats de couleur** : ni flou, ni ombre, ni motif, ni dégradé décoratif, ni animation en boucle. L'air entre les blocs remplace les cadres ; un filet suffit pour séparer deux lignes.
+- **Une action principale par écran**, en or plein ; les autres sont de simples liens.
+- **Rien ne se recrée à l'écran sans raison** : l'heure, les réglages et les versets révélés sont mis à jour en place. Pas de flash, pas de décalage, et presque aucun calcul quand le chrono tourne.
 
 ## Données coraniques : source et raisons du choix
 
@@ -65,7 +75,7 @@ Le dépôt n'a qu'**une seule branche, `main`**, qui est à la fois la branche p
 
 ### Publier une mise à jour
 
-1. Avant de pousser, incrémenter **`VERSION` dans `sw.js`** (ex. `wird-v3`) et **`APP_VERSION` dans `js/app.js`** (affichée dans Réglages).
+1. Avant de pousser, incrémenter **`VERSION` dans `sw.js`** (ex. `wird-v8`) et **`APP_VERSION` dans `js/app.js`** (affichée dans Réglages).
 2. Pousser sur `main`, puis vérifier dans l'onglet **Actions** que le run « pages build and deployment » a construit ce commit-là (un build lancé à la seconde du push peut reprendre le commit précédent : il suffit alors de relancer le run).
 3. Côté utilisateur, deux chemins :
    - **automatique** : au prochain lancement en ligne, le navigateur détecte le nouveau `sw.js`, installe la nouvelle version et l'app affiche un bandeau « Nouvelle version prête — Actualiser » ;
@@ -76,7 +86,7 @@ Le dépôt n'a qu'**une seule branche, `main`**, qui est à la fois la branche p
 ```
 index.html          coquille de l'app
 css/app.css         thèmes nuit/crème, RTL/LTR, composants
-js/app.js           logique (chrono, sourates, révision, stats, i18n)
+js/app.js           logique (chrono, sourates, lecteur, révision, stats, i18n)
 data/quran.json     texte Uthmani Hafs complet + noms français
 data/tajweed.json   annotations tajwid réalignées et vérifiées (cpfair/quran-tajweed)
 fonts/              KFGQPC Hafs, Reem Kufi, IBM Plex Sans Arabic (woff2)
